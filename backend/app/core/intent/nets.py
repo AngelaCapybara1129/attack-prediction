@@ -172,8 +172,19 @@ class DualChannelIntentNet(nn.Module):
         }
 
 
-def build_model(config: Optional[Dict] = None) -> DualChannelIntentNet:
+def build_model(config: Optional[Dict] = None) -> nn.Module:
+    """config["arch"]：intent（預設，DualChannelIntentNet）或 pair（PairInteractionNet，雙人攻擊類型分類）。"""
     cfg = dict(config or {})
+    if cfg.get("arch") == "pair":
+        from app.core.intent.pair_net import PairInteractionNet
+        return PairInteractionNet(
+            num_action=len(cfg.get("action_classes", ACTION_CLASSES)),
+            num_index=cfg.get("num_index", NUM_INDICES),
+            num_point=cfg.get("num_point", NUM_JOINTS),
+            width=cfg.get("width", 32),
+            dropout=cfg.get("dropout", 0.3),
+            rnn_hidden=cfg.get("rnn_hidden", 64),
+        )
     return DualChannelIntentNet(
         num_action=len(cfg.get("action_classes", ACTION_CLASSES)),
         num_index=cfg.get("num_index", NUM_INDICES),

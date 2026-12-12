@@ -76,19 +76,35 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--split", default="test")
     ap.add_argument("--data", default=str(config.PROCESSED_DIR))
-    ap.add_argument("--model", default=str(config.CHECKPOINT_DIR / "intent_model.pt"))
+    ap.add_argument("--model", nargs="+", default=[str(config.CHECKPOINT_DIR / "intent_model.pt")],
+                    help="可給多個模型（同一資料格式）：攻擊類型機率取平均（集成）")
+    ap.add_argument("--tta", action="store_true", help="測試時再加一次左右鏡像輸入，機率取平均")
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--video-threshold", type=float, default=0.5)
     ap.add_argument("--out", default=None, help="報告輸出路徑（預設 logs/eval_<split>.json）")
     args = ap.parse_args()
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    ckpt = torch.load(args.model, map_location=device, weights_only=True)
-    cfg = ckpt.get("config", {})
+    models = []
+    for path in args.model:
+        ckpt = torch.load(path, map_location=device, weights_only=True)
+        m = build_model(ckpt.get("config", {})).to(device)
+        m.load_state_dict(ckpt["model_state"])
+        m.eval()
+        models.append(m)
+        cfg = ckpt.get("config", {})
     classes = list(cfg.get("action_classes", ACTION_CLASSES))
-    model = build_model(cfg).to(device)
-    model.load_state_dict(ckpt["model_state"])
-    model.eval()
+    model = models[0]
+    from datasets.skeleton_dataset import FLIP_PERM
+
+    def ensemble_prob(skel, xseq):
+        views = [skel]
+        if args.tta:
+            f = skel[:, :, :, FLIP_PERM, :].clone()
+            f[:, 0] = -f[:, 0]
+            views.append(f)
+        probs = [torch.softmax(m(v, xseq)["action_logits"], 1) for m in models for v in views]
+        return torch.stack(probs).mean(0)
 
     split_dir = os.path.join(args.data, args.split)
     ds = IntentWindowDataset(split_dir)
@@ -100,13 +116,18 @@ def main():
     preds = {"action": [], "action_prob": [], "level": [], "next_x": [], "risk": []}
     with torch.no_grad():
         for b in loader:
-            out = model(b["skel"].to(device), b["xseq"].to(device))
-            prob = torch.softmax(out["action_logits"], 1).cpu().numpy()
+            skel_b, xseq_b = b["skel"].to(device), b["xseq"].to(device)
+            prob = ensemble_prob(skel_b, xseq_b).cpu().numpy()
+            out = model(skel_b, xseq_b)
             preds["action_prob"].append(prob)
             preds["action"].append(prob.argmax(1))
-            preds["level"].append(out["level_logits"].argmax(1).cpu().numpy())
-            preds["next_x"].append(out["next_x"].cpu().numpy())
-            preds["risk"].append(out["risk"].cpu().numpy())
+            nb = skel_b.shape[0]
+            # 只做分類的模型（pair）沒有等級／下一秒輸出，以 0 佔位；classify 任務的報告不會使用這些欄位
+            preds["level"].append(out["level_logits"].argmax(1).cpu().numpy() if "level_logits" in out
+                                  else np.zeros(nb, dtype=np.int64))
+            preds["next_x"].append(out["next_x"].cpu().numpy() if "next_x" in out
+                                   else np.zeros((nb, b["next_x"].shape[1]), dtype=np.float32))
+            preds["risk"].append(out["risk"].cpu().numpy() if "risk" in out else np.zeros(nb, dtype=np.float32))
             for k in keys:
                 ys[k].append(b[k].numpy())
     y = {k: np.concatenate(v) for k, v in ys.items()}
@@ -119,7 +140,8 @@ def main():
         "split": args.split,
         "n": int(len(ds)),
         "n_labeled": int(labeled.sum()),
-        "model": args.model,
+        "model": args.model if len(args.model) > 1 else args.model[0],
+        "tta": bool(args.tta),
         "action_classes": classes,
         "action": classification_metrics(y["action"][labeled], p["action"][labeled], len(classes), classes),
         "action_video": video_level(sessions, y["action"], p["action_prob"], classes, args.video_threshold),

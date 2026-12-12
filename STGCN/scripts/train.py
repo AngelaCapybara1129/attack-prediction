@@ -137,6 +137,9 @@ def main():
     ap.add_argument("--out", type=str, default=None)
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--dropout", type=float, default=None, help="覆寫模型 dropout（減少過擬合）")
+    ap.add_argument("--arch", choices=["intent", "pair"], default=None,
+                    help="pair：雙人互動 ST-GCN（位置+速度+骨骼、雙人對稱組合；只用於 --task classify）")
+    ap.add_argument("--width", type=int, default=None, help="pair 模型骨幹寬度（預設 32）")
     ap.add_argument("--label-smoothing", type=float, default=0.0)
     args = ap.parse_args()
 
@@ -159,8 +162,12 @@ def main():
         model_cfg["dropout"] = args.dropout
     if args.task == "classify":
         model_cfg["task"] = "classify"
-    print(f"模型設定：num_person={model_cfg.get('num_person', 1)} seq_len={model_cfg.get('seq_len')} "
-          f"dropout={model_cfg.get('dropout')} task={args.task}")
+    if args.arch:
+        model_cfg["arch"] = args.arch
+    if args.width:
+        model_cfg["width"] = args.width
+    print(f"模型設定：arch={model_cfg.get('arch', 'intent')} num_person={model_cfg.get('num_person', 1)} "
+          f"seq_len={model_cfg.get('seq_len')} dropout={model_cfg.get('dropout')} task={args.task}")
     classes = list(model_cfg.get("action_classes") or ACTION_CLASSES)
     model_cfg["action_classes"] = classes
     a_counts = train_ds.label_counts("action", len(classes))

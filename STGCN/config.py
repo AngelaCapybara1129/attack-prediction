@@ -54,8 +54,11 @@ FOLDER_LABELS = {
     # SCVD（Smart-City CCTV Violence Detection）：Normal / Violence / Weaponized
     "normal": "normal", "weaponized": "weapon", "weapon": "weapon", "weapons": "weapon",
     "weaponviolence": "weapon",
-    # UCF-Crime 等
+    # UCF-Crime 等（其餘 Arrest、Arson、Burglary、Explosion 等類別不使用 → 抽取時自動略過）
     "fighting": "fight", "assault": "fight", "abuse": "fight", "robbery": "weapon", "shooting": "gun",
+    "trainingnormalvideospart1": "normal", "trainingnormalvideospart2": "normal",
+    "normalvideosforeventrecognition": "normal", "testingnormalvideos": "normal",
+    "normalvideosevent": "normal", "trainingnormalvideosanomaly": "normal",
     "normalvideos": "normal", "normalvideosfortraining": "normal", "testingnormalvideosanomaly": "normal",
     # 自錄資料可直接用類別名稱當資料夾
     "punch": "punch", "kick": "kick", "push": "push", "knife": "knife", "gun": "gun",

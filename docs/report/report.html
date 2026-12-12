@@ -1,0 +1,677 @@
+<title>攻擊意圖預測 實作與實驗報告</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: 單欄研究報告（~760px 內文），圖表與表格可延伸至 1040px；章節以實驗編號組織 */
+:root {
+  --bg: #f7f8f9;
+  --paper: #ffffff;
+  --ink: #16191d;
+  --ink-2: #4a5059;
+  --ink-3: #6f7681;
+  --rule: #dfe2e6;
+  --rule-2: #eceef1;
+  --accent: #1d5f8a;
+  --accent-soft: #e6f0f6;
+  --s1: #2a78d6;
+  --s2: #eb6834;
+  --s3: #1baf7a;
+  --muted-bar: #b9bfc7;
+  --ok: #1e7f4f; --ok-soft: #e3f3ea;
+  --warn: #8a5a00; --warn-soft: #fbf0d9;
+  --bad: #b3261e; --bad-soft: #fbe5e3;
+  --none: #5f6670; --none-soft: #eef0f2;
+  --plate: #ffffff;
+  --cm-0: #f2f6fb;
+  --font-body: "Noto Sans TC", "Microsoft JhengHei", "PingFang TC", system-ui, sans-serif;
+  --font-head: "Noto Serif TC", "Noto Sans TC", "Microsoft JhengHei", serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121417; --paper: #1a1d21; --ink: #eceef1; --ink-2: #b7bdc6; --ink-3: #8f96a0;
+    --rule: #2e333a; --rule-2: #24282d; --accent: #7cb7de; --accent-soft: #1d2a35;
+    --s1: #3987e5; --s2: #d95926; --s3: #199e70; --muted-bar: #5a616b;
+    --ok: #5fc48f; --ok-soft: #173326; --warn: #e3b25a; --warn-soft: #33290f;
+    --bad: #f08a80; --bad-soft: #3a1c1a; --none: #a3a9b2; --none-soft: #262a30;
+    --plate: #f4f5f7; --cm-0: #1f252c; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121417; --paper: #1a1d21; --ink: #eceef1; --ink-2: #b7bdc6; --ink-3: #8f96a0;
+  --rule: #2e333a; --rule-2: #24282d; --accent: #7cb7de; --accent-soft: #1d2a35;
+  --s1: #3987e5; --s2: #d95926; --s3: #199e70; --muted-bar: #5a616b;
+  --ok: #5fc48f; --ok-soft: #173326; --warn: #e3b25a; --warn-soft: #33290f;
+  --bad: #f08a80; --bad-soft: #3a1c1a; --none: #a3a9b2; --none-soft: #262a30;
+  --plate: #f4f5f7; --cm-0: #1f252c; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font-body);
+  font-size: 15.5px; line-height: 1.75;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 64px;
+}
+.wrap { max-width: 1040px; margin: 0 auto; }
+.text { max-width: 760px; }
+header.cover { padding-block: 48px 28px; border-bottom: 1px solid var(--rule); margin-bottom: 8px; }
+.eyebrow { font-size: 12.5px; letter-spacing: .08em; color: var(--accent); font-weight: 700; }
+h1 { font-family: var(--font-head); font-size: clamp(26px, 4vw, 36px); line-height: 1.3; margin: 10px 0 12px; text-wrap: balance; }
+h2 { font-family: var(--font-head); font-size: 23px; line-height: 1.4; margin: 0 0 6px; text-wrap: balance; }
+h3 { font-size: 16.5px; margin: 26px 0 8px; text-wrap: balance; }
+p { margin: 0 0 12px; }
+.meta { display: flex; flex-wrap: wrap; gap: 6px 22px; color: var(--ink-2); font-size: 13.5px; }
+.meta b { color: var(--ink); font-weight: 500; }
+section { padding-block: 36px 8px; border-bottom: 1px solid var(--rule-2); }
+section:last-of-type { border-bottom: 0; }
+.sec-id { font-family: var(--font-mono); font-size: 12.5px; color: var(--ink-3); letter-spacing: .04em; }
+.lead { color: var(--ink-2); }
+.num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+code { font-family: var(--font-mono); font-size: .9em; background: var(--rule-2); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+
+.findings { display: grid; gap: 10px; margin-top: 18px; }
+.finding { display: grid; grid-template-columns: 104px 1fr; gap: 14px; padding: 14px 16px; background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; }
+.finding .k { font-family: var(--font-mono); font-size: 22px; font-weight: 500; line-height: 1.2; color: var(--accent); font-variant-numeric: tabular-nums; }
+.finding .k small { display: block; font-size: 11.5px; color: var(--ink-3); font-family: var(--font-body); letter-spacing: .02em; margin-top: 4px; }
+.finding p { margin: 0; min-width: 0; }
+
+nav.toc { margin: 22px 0 0; font-size: 14px; }
+nav.toc ol { margin: 0; padding-left: 22px; columns: 2 260px; column-gap: 32px; }
+nav.toc a { color: var(--ink-2); text-decoration: none; border-bottom: 1px solid var(--rule); }
+nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent); border-color: var(--accent); outline: none; }
+
+.tbl-wrap { overflow-x: auto; margin: 12px 0 6px; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--rule-2); vertical-align: top; }
+th { font-weight: 500; color: var(--ink-2); font-size: 12.5px; letter-spacing: .03em; background: var(--rule-2); white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.r, th.r { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.hl td { background: var(--accent-soft); }
+.caption { font-size: 13px; color: var(--ink-3); margin: 6px 0 0; max-width: 760px; }
+
+.pill { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; padding: 1px 9px; border-radius: 999px; white-space: nowrap; font-weight: 500; }
+.pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.ok { color: var(--ok); background: var(--ok-soft); }
+.pill.warn { color: var(--warn); background: var(--warn-soft); }
+.pill.none { color: var(--none); background: var(--none-soft); }
+.pill.bad { color: var(--bad); background: var(--bad-soft); }
+
+figure { margin: 18px 0 8px; }
+figure .plate { background: var(--plate); border: 1px solid var(--rule); border-radius: 8px; padding: 10px; overflow-x: auto; }
+figure img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+figcaption { font-size: 13px; color: var(--ink-3); margin-top: 8px; max-width: 760px; }
+figcaption b { color: var(--ink-2); font-weight: 500; }
+.chart { background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: 14px 14px 8px; position: relative; min-width: 0; }
+.chart-title { font-size: 14px; font-weight: 500; margin: 0 0 2px; }
+.chart-sub { font-size: 12.5px; color: var(--ink-3); margin: 0 0 6px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart svg text { fill: var(--ink-2); font-family: var(--font-body); }
+.chart svg .tick { fill: var(--ink-3); font-family: var(--font-mono); font-size: 11px; }
+.chart svg .grid { stroke: var(--rule-2); stroke-width: 1; }
+.chart svg .axis { stroke: var(--rule); stroke-width: 1; }
+.chart svg .val { fill: var(--ink); font-family: var(--font-mono); font-size: 11.5px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--ink-2); margin: 2px 0 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.legend i.box { height: 10px; width: 10px; border-radius: 2px; }
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.grid-2 > * { min-width: 0; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--paper); font-size: 12.5px; padding: 6px 9px; border-radius: 6px; line-height: 1.45; white-space: nowrap; z-index: 5; transform: translate(-50%, calc(-100% - 10px)); }
+
+.cms { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-top: 12px; }
+.cm { background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+.cm h4 { margin: 0 0 2px; font-size: 14px; font-weight: 500; }
+.cm .sub { font-size: 12px; color: var(--ink-3); margin-bottom: 8px; }
+.cm-grid { display: grid; grid-template-columns: auto 1fr 1fr; gap: 3px; font-size: 12.5px; }
+.cm-grid .h { color: var(--ink-3); font-size: 11.5px; text-align: center; align-self: end; padding-bottom: 2px; }
+.cm-grid .rh { color: var(--ink-3); font-size: 11.5px; align-self: center; padding-right: 6px; white-space: nowrap; }
+.cm-cell { border-radius: 4px; padding: 10px 6px; text-align: center; font-family: var(--font-mono); font-variant-numeric: tabular-nums; line-height: 1.3; }
+.cm-cell b { display: block; font-size: 16px; font-weight: 500; }
+.cm-cell span { font-size: 11px; opacity: .85; }
+.cm .foot { font-size: 12px; color: var(--ink-2); margin-top: 8px; font-family: var(--font-mono); }
+
+.note { border-left: 3px solid var(--accent); background: var(--accent-soft); padding: 10px 14px; border-radius: 0 6px 6px 0; font-size: 14px; margin: 14px 0; max-width: 760px; }
+.note.warn { border-color: var(--warn); background: var(--warn-soft); }
+ul.tight { margin: 4px 0 12px; padding-left: 22px; }
+ul.tight li { margin: 3px 0; }
+.mermaid-wrap { background: var(--paper); border: 1px solid var(--rule); border-radius: 8px; padding: 12px; overflow-x: auto; }
+footer { margin-top: 36px; color: var(--ink-3); font-size: 12.5px; }
+@media (max-width: 520px) {
+  .finding { grid-template-columns: 1fr; gap: 4px; }
+  body { font-size: 15px; }
+}
+</style>
+
+<div class="wrap">
+<header class="cover">
+  <div class="eyebrow">國科會研究計畫 C802・實作與實驗進度報告</div>
+  <h1>運用物件偵測與多通道時序分析進行攻擊意圖預測：系統實作與 RWF-2000 實驗結果</h1>
+  <div class="meta">
+    <span>報告日期 <b class="num">2026-11-27</b></span>
+    <span>資料集 <b>RWF-2000（含 Hockey / Movies Fights）</b></span>
+    <span>硬體 <b>NVIDIA RTX 4060 Ti 16 GB</b></span>
+    <span>程式碼 <b class="num">attack-prediction@a634cdd</b></span>
+  </div>
+
+  <div class="text">
+    <h2 style="margin-top:28px">摘要</h2>
+    <p class="lead">研究計畫中的系統架構已全部實作並可運作；攻擊類型分類模型已完成三輪 RWF-2000 訓練，目前整段影片的 Macro-F1 約 0.67–0.71，只比純規則系統略高，尚未達到可上線的水準。</p>
+  </div>
+  <div class="findings text">
+    <div class="finding"><div class="k">9 / 13<small>計畫項目完成</small></div><p>偵測、追蹤、骨架、AHP、L0–L4、RAG、事件資料庫、儀表板、Docker 已完成；Re-ID、X₁ 武器指數、雙通道模型已實作但未達標或未評估；偵測端 IoU / mAP 尚未量測。</p></div>
+    <div class="finding"><div class="k">3% → 82%<small>人物偵測率</small></div><p>修正 ultralytics 8.3.0 無法正確解碼 YOLO26 的問題後，RWF-2000 畫面中偵測到人的幀比例從 3% 提升到 73–82%。</p></div>
+    <div class="finding"><div class="k">40% → 85%<small>可信骨架比例</small></div><p>在多人遮擋的監視畫面中，YOLO26-pose 的可信骨架比例遠高於 MediaPipe，速度快約 7 倍（13 vs 92 ms/幀）；系統已改用 YOLO26-pose，MediaPipe 保留為可切換選項。</p></div>
+    <div class="finding"><div class="k">0.67<small>Macro-F1（雙人）</small></div><p>骨架品質改善後，分類效果沒有同步提升；訓練曲線顯示模型學習不穩定，判斷瓶頸在模型設計（缺少速度特徵、兩人特徵只取平均），下一步將針對此修正。</p></div>
+  </div>
+
+  <nav class="toc text" aria-label="目錄">
+    <ol>
+      <li><a href="#impl">系統實作現況</a></li>
+      <li><a href="#verify">系統功能驗證</a></li>
+      <li><a href="#data">資料集與實驗設計</a></li>
+      <li><a href="#exp-det">實驗一：人物偵測</a></li>
+      <li><a href="#exp-pose">實驗二：骨架來源</a></li>
+      <li><a href="#exp-cls">實驗三：攻擊類型分類</a></li>
+      <li><a href="#exp-intent">實驗四：下一秒意圖預測</a></li>
+      <li><a href="#next">問題分析與下一步</a></li>
+    </ol>
+  </nav>
+</header>
+
+<section id="impl">
+  <div class="sec-id">§1</div>
+  <h2>系統實作現況</h2>
+  <div class="text">
+    <p>系統依研究計畫的架構實作：鏡頭畫面經 YOLO26 偵測與 ByteTrack 追蹤後取得每個人的骨架，計算表 1 的九項攻擊意圖指數 X₁–X₉，以 AHP 權重加總為風險分數，再依表 2 規則判定 L0–L4 等級。ST-GCN + LSTM 雙通道模型負責攻擊類型與下一秒的意圖預測；告警經 RAG 檢索相似歷史事件後寫入事件資料庫，並即時推送到儀表板。</p>
+  </div>
+  <div class="mermaid-wrap">
+<pre class="mermaid">
+flowchart LR
+  CAM["鏡頭 / 影片 / RTSP<br/>模擬鏡頭"] --> DET["YOLO26-pose<br/>人物偵測 + 17 關鍵點"]
+  DET --> TRK["ByteTrack<br/>追蹤"]
+  TRK --> REID["OSNet Re-ID<br/>跨鏡頭身分"]
+  DET --> KP["轉換為<br/>33 點骨架"]
+  REID --> FE["X1–X9<br/>攻擊意圖指數"]
+  KP --> FE
+  W["武器偵測"] --> FE
+  FE --> AHP["AHP 加權<br/>R = 10·Σ wX"]
+  AHP --> LV["表 2 規則<br/>L0–L4"]
+  KP --> NET["ST-GCN + LSTM<br/>雙通道模型"]
+  FE --> NET
+  NET -.-> LV
+  LV --> RAG["RAG<br/>相似事件檢索"]
+  RAG --> DB[("事件資料庫")]
+  DB --> UI["儀表板<br/>即時告警"]
+</pre>
+  </div>
+  <p class="caption">圖 1　系統架構。虛線表示 ST-GCN + LSTM 模型已訓練，但尚未接入即時系統（見 §6、§8）。</p>
+
+  <h3>與研究計畫的對照</h3>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>計畫項目</th><th>實作內容</th><th>狀態</th></tr></thead>
+    <tbody>
+      <tr><td>YOLO26 物件偵測</td><td>即時系統 yolo26n；ultralytics 升級至 8.4.212 修正解碼錯誤（§4）</td><td><span class="pill ok">完成</span></td></tr>
+      <tr><td>ByteTrack 多目標追蹤</td><td>每鏡頭獨立追蹤；Windows 封鎖 <code>lap</code> 套件，改以 scipy 等效實作，400 組隨機測試與暴力解一致</td><td><span class="pill ok">完成</span></td></tr>
+      <tr><td>MediaPipe Pose 33 點骨架</td><td>改為 YOLO26-pose 17 點轉 33 點格式（理由見 §5）；MediaPipe 保留為可切換選項</td><td><span class="pill ok">完成（調整）</span></td></tr>
+      <tr><td>跨鏡頭 Re-ID</td><td>OSNet（torchreid），特徵每 0.5 秒更新；尚無跨鏡頭標註資料可量化評估</td><td><span class="pill warn">已實作，未評估</span></td></tr>
+      <tr><td>表 1 指數 X₁–X₉</td><td>以針孔模型換算公尺距離與速度；X₁ 目前以 COCO 的刀、剪刀、球棒類別近似</td><td><span class="pill warn">完成，X₁ 待專用模型</span></td></tr>
+      <tr><td>AHP 權重（式 4）</td><td>9×9 Saaty 成對比較矩陣，一致性比率 CR = <span class="num">0.0085</span>（&lt; 0.1）</td><td><span class="pill ok">完成</span></td></tr>
+      <tr><td>表 2 L0–L4 規則</td><td>分數門檻 + 持續時間規則；等級下降需持續 4 秒，避免告警閃爍</td><td><span class="pill ok">完成</span></td></tr>
+      <tr><td>ST-GCN + LSTM 雙通道</td><td>已完成三種設定的 RWF-2000 訓練（§6）；效果未達上線標準，系統仍以規則 + AHP 運作</td><td><span class="pill warn">已訓練，未上線</span></td></tr>
+      <tr><td>RAG + Milvus</td><td>14 維事件描述向量；預設本地向量庫，設定 <code>MILVUS_URI</code> 即改用 Milvus；告警附相似歷史事件說明</td><td><span class="pill ok">完成</span></td></tr>
+      <tr><td>事件資料庫</td><td>事件狀態（未處理／已處理／需升級）、關鍵畫面與事件前回放；預設 SQLite，可切換 PostgreSQL</td><td><span class="pill ok">完成</span></td></tr>
+      <tr><td>儀表板</td><td>L0 藍／L1 綠／L2 黃／L3 橘／L4 紅；即時告警、人物指數面板、事件紀錄（分頁、文字檢索）</td><td><span class="pill ok">完成</span></td></tr>
+      <tr><td>部署</td><td>Docker（GPU）前後端容器；本機一鍵啟動腳本</td><td><span class="pill ok">完成</span></td></tr>
+      <tr><td>偵測評估 IoU / mAP / FPS</td><td>目前使用官方預訓練權重；只量測推論速度（§4），IoU / mAP 需要標註資料</td><td><span class="pill none">未開始</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="verify">
+  <div class="sec-id">§2</div>
+  <h2>系統功能驗證</h2>
+  <div class="text">
+    <p>為了在沒有實體攝影機與真實攻擊影像的情況下，驗證「指數 → 分級 → 告警 → 前端」整段流程，實作了模擬鏡頭：依劇本產生人物骨架與畫面，直接送入分析模組（略過偵測與骨架估計）。每個情境都有預期等級，並寫成自動化測試。</p>
+  </div>
+  <div class="grid-2" style="margin-top:12px">
+    <figure style="margin:0">
+      <div class="plate"><img src="fig_simulator.jpg" alt="模擬鏡頭畫面：兩個火柴人，左側人物衝上前對右側人物揮拳" width="960" height="540"></div>
+      <figcaption><b>圖 2</b>　模擬鏡頭「衝刺貼近後揮拳」情境（第 6.6 秒）。畫面由程式繪製，不含真實人物。</figcaption>
+    </figure>
+    <div class="tbl-wrap" style="margin:0">
+      <table>
+        <thead><tr><th>情境</th><th>觸發規則</th><th>預期</th><th>結果</th></tr></thead>
+        <tbody>
+          <tr><td>路人經過</td><td>—</td><td>L0</td><td><span class="pill ok">通過</span></td></tr>
+          <tr><td>徘徊 40 秒</td><td>X₄ 持續 &gt; 10 s</td><td>L1</td><td><span class="pill ok">通過</span></td></tr>
+          <tr><td>尾隨</td><td>X₅ 持續 &gt; 5 s</td><td>L2</td><td><span class="pill ok">通過</span></td></tr>
+          <tr><td>群聚對峙</td><td>X₇ &gt; 0.8</td><td>L2</td><td><span class="pill ok">通過</span></td></tr>
+          <tr><td>衝刺揮拳</td><td>X₂ + X₆ &gt; 0.6</td><td>L3</td><td><span class="pill ok">通過</span></td></tr>
+          <tr><td>持刀逼近</td><td>X₁ ≥ 0.7 持續 3 s</td><td>L4</td><td><span class="pill ok">通過</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p class="caption" style="margin-top:8px">後端單元測試 <span class="num">19 / 19</span> 通過（含上表 6 個情境重播、AHP 一致性、指數計算）。以模擬鏡頭實際跑 25 秒的揮拳情境，攻擊者由 L1 升至 L3，產生 10 筆事件，每筆都有關鍵畫面、事件前回放與 RAG 說明。</p>
+
+  <h3>AHP 權重</h3>
+  <div class="chart" id="chart-ahp">
+    <p class="chart-title">九項指數的 AHP 權重</p>
+    <p class="chart-sub">Saaty 成對比較矩陣的主特徵向量；λ<sub>max</sub> = 9.098，CI = 0.0123，CR = 0.0085</p>
+  </div>
+</section>
+
+<section id="data">
+  <div class="sec-id">§3</div>
+  <h2>資料集與實驗設計</h2>
+  <div class="text">
+    <p>使用 RWF-2000 監視器打架影片資料集，資料夾中另合併了 Hockey Fights 與 Movies Fights。RWF-2000 每段約 5 秒，多為 640×360 的低解析度監視畫面；Hockey 片段約 1.6 秒，Movies 約 2 秒。</p>
+  </div>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>來源</th><th class="r">訓練</th><th class="r">驗證 + 測試</th><th>標籤</th></tr></thead>
+    <tbody>
+      <tr><td>RWF-2000 Fight</td><td class="r">1,000</td><td class="r">275</td><td>肢體攻擊</td></tr>
+      <tr><td>RWF-2000 NonFight</td><td class="r">1,000</td><td class="r">275</td><td>正常</td></tr>
+      <tr><td>Hockey Fights</td><td class="r">400</td><td class="r">100</td><td>肢體攻擊</td></tr>
+      <tr><td>Movies Fights</td><td class="r">188</td><td class="r">35</td><td>肢體攻擊</td></tr>
+      <tr class="hl"><td><b>合計 3,273 支</b></td><td class="r">2,588</td><td class="r">685</td><td>攻擊 1,998／正常 1,275</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="text">
+    <ul class="tight">
+      <li><b>切分</b>：沿用資料集的 train / val；原 val 再依來源影片 ID 對半分成驗證集與測試集。同一來源影片切出的片段一定落在同一組，避免資料洩漏。</li>
+      <li><b>評估指標</b>：依研究計畫，攻擊類型以 Top-1 Accuracy、Macro-F1、Macro-Recall 評估；意圖預測以 MAE、RMSE 評估。攻擊與正常的數量不平衡，因此以 Macro-F1 為主要指標。</li>
+      <li><b>基線</b>：(1) 規則基線：不用模型，只用 X₁–X₉ + AHP + 表 2 規則，影片內最高等級 ≥ L<sub>k</sub> 即判為攻擊；(2) 持續性基線：假設「下一秒 = 現在」，用來衡量意圖預測是否真的有預測能力。</li>
+      <li><b>流程驗證</b>：正式訓練前，先以模擬骨架產生的合成資料跑完整流程，三類分類 Macro-F1 = 0.917，確認程式正確；此結果不代表模型效果，不列入比較。</li>
+    </ul>
+  </div>
+</section>
+
+<section id="exp-det">
+  <div class="sec-id">§4　實驗一</div>
+  <h2>人物偵測：版本問題與模型大小</h2>
+  <div class="text">
+    <p>第一次抽取骨架時，大部分 RWF-2000 影片完全偵測不到人。追查發現專案固定的 <code>ultralytics==8.3.0</code> 早於 YOLO26 發布，雖然能載入 <code>yolo26n.pt</code>，但輸出解碼錯誤：官方範例圖片 bus.jpg 中的 4 個人被判為「冰箱」。升級到 8.4.212 後恢復正常。這個問題同時影響即時系統。</p>
+  </div>
+  <div class="chart" id="chart-det">
+    <p class="chart-title">RWF-2000 畫面中偵測到至少一人的幀比例</p>
+    <p class="chart-sub">隨機 20 支影片 × 3 個時間點 = 60 幀；信心門檻 0.35，輸入 640 px</p>
+  </div>
+  <p class="caption">各模型速度（ms/幀，GPU）：n 12.1、s 12.6、m 13.4、l 15.6。輸入放大到 960 px 沒有提升偵測率。離線抽取採用 yolo26l，即時系統維持 yolo26n（後續改為 yolo26n-pose，見 §5）。</p>
+</section>
+
+<section id="exp-pose">
+  <div class="sec-id">§5　實驗二</div>
+  <h2>骨架來源：MediaPipe 與 YOLO26-pose</h2>
+  <div class="text">
+    <p>第一輪訓練樣本極少。診斷發現，每條人物軌跡中 MediaPipe 成功估計骨架的幀數比例，中位數只有 1%。依序做了兩項改善：先調整 MediaPipe 的參數，再改用 YOLO26-pose。</p>
+  </div>
+
+  <h3>2-a　MediaPipe 參數調整</h3>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>設定（327 個人物裁切，高度中位數 148 px）</th><th class="r">偵測率</th><th class="r">ms / 人</th></tr></thead>
+    <tbody>
+      <tr><td>lite，信心 0.5，裁切 &lt; 96 px 不估計（原設定）</td><td class="r">24%</td><td class="r">8.5</td></tr>
+      <tr class="hl"><td>lite，信心 0.3，裁切放大到 256 px</td><td class="r">57%</td><td class="r">16.9</td></tr>
+      <tr><td>lite，信心 0.3，放大 + 補成正方形</td><td class="r">50%</td><td class="r">16.4</td></tr>
+      <tr><td>full，信心 0.3，放大 + 補成正方形</td><td class="r">54%</td><td class="r">19.2</td></tr>
+      <tr><td>heavy，信心 0.3，放大 + 補成正方形</td><td class="r">54%</td><td class="r">40.5</td></tr>
+      <tr><td>heavy，信心 0.5，放大 + 補成正方形</td><td class="r">33%</td><td class="r">28.2</td></tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h3>2-b　MediaPipe 與 YOLO26-pose 比較</h3>
+  <div class="text">
+    <p>調整後偵測率提高，但把骨架畫出來檢查時發現新問題：兩人重疊時，MediaPipe 常把前方那人的手腳算到後方那人身上，產生橫躺或大小劇烈跳動的骨架。MediaPipe 每次只對一張裁切估計一個人，不適合多人遮擋的監視畫面；YOLO26-pose 則對整張畫面同時估計所有人的關鍵點。</p>
+  </div>
+  <div class="grid-2">
+    <div class="chart" id="chart-pose">
+      <p class="chart-title">可信骨架比例</p>
+      <p class="chart-sub">肩、髖 4 點信心皆 ≥ 0.5 的人物比例；114 幀</p>
+    </div>
+    <div class="chart" id="chart-cov">
+      <p class="chart-title">每支影片的骨架覆蓋率（平均）</p>
+      <p class="chart-sub">人物出現的幀中，取得骨架的比例</p>
+    </div>
+  </div>
+  <p class="caption">YOLO26-pose 速度 13 ms/幀，MediaPipe（含 YOLO26l 偵測）92 ms/幀。YOLO26-pose 偵測到的人次較少（239 vs 371），但可信骨架的數量仍較多（203 vs 148）。覆蓋率樣本數：MediaPipe 原設定 2,903 支、調整後 267 支、YOLO26-pose 2,972 支。</p>
+
+  <figure>
+    <div class="plate"><img src="fig_skeleton_compare.png" alt="同一支打架影片在 4 個時間點的骨架：上排 MediaPipe 有多副骨架超出人物框並橫跨畫面，下排 YOLO26-pose 的骨架都在人物框內" width="1540" height="616"></div>
+    <figcaption><b>圖 3</b>　同一支 RWF-2000 打架影片在四個時間點的骨架（只畫骨架與人物框，不含原始畫面）。上排 MediaPipe 在 t = 3.1 s、4.6 s 出現延伸到人物框外、橫跨畫面的錯誤骨架；下排 YOLO26-pose 的骨架都落在對應的人物框內。</figcaption>
+  </figure>
+  <div class="note">依此結果，即時系統與離線抽取都改用 YOLO26-pose。17 個 COCO 關鍵點對應到原本的 33 點格式，手指、腳跟等點由鄰近關節推得，因此 X₁–X₉ 計算、ST-GCN 圖結構與資料格式都不需修改。設定 <code>POSE_BACKEND=mediapipe</code> 可切回研究計畫原本的做法。</div>
+</section>
+
+<section id="exp-cls">
+  <div class="sec-id">§6　實驗三</div>
+  <h2>攻擊類型分類</h2>
+  <div class="text">
+    <p>RWF-2000 只有影片層級的「打架／非打架」標籤，因此分為正常與肢體攻擊兩類（資料中沒有持械影片）。共做了三種模型設定：</p>
+  </div>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>設定</th><th>骨架</th><th>樣本單位</th><th>任務</th><th class="r">訓練 / 驗證 / 測試</th></tr></thead>
+    <tbody>
+      <tr><td><b>M1</b> 逐人時間窗</td><td>MediaPipe（調整後）</td><td>每人 3 秒時間窗，步長 0.5 秒</td><td>攻擊類型 + 下一秒 X、風險、等級</td><td class="r">4,087 / 444 / 684</td></tr>
+      <tr><td><b>M2</b> 整段 × 雙人</td><td>MediaPipe（調整後）</td><td>每支影片挑互動最強的兩人，共用座標系</td><td>只有攻擊類型</td><td class="r">2,295 / 320 / 313</td></tr>
+      <tr><td><b>M3</b> 整段 × 雙人</td><td>YOLO26-pose</td><td>同 M2</td><td>只有攻擊類型</td><td class="r">2,133 / 300 / 296</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="caption">三者都是 ST-GCN（33 關節空間分割鄰接矩陣）+ LSTM 雙通道，約 240 萬參數；使用 AdamW、餘弦學習率、類別權重，驗證 Macro-F1 連續 12–20 輪未進步即停止。M2、M3 另加 dropout 0.4、weight decay 5×10⁻⁴、label smoothing 0.1，以及隨機交換兩人順序等資料擴增。</p>
+
+  <h3>結果</h3>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>方法</th><th>測試單位</th><th class="r">Top-1</th><th class="r">Macro-F1</th><th class="r">Macro-Recall</th><th class="r">攻擊召回</th><th class="r">正常召回</th></tr></thead>
+    <tbody>
+      <tr><td>M1 逐人時間窗</td><td>時間窗（684）</td><td class="r">0.655</td><td class="r">0.635</td><td class="r">0.667</td><td class="r">0.637</td><td class="r">0.696</td></tr>
+      <tr class="hl"><td>M1 逐人時間窗</td><td>整支影片（168）</td><td class="r">0.780</td><td class="r">0.713</td><td class="r">0.698</td><td class="r">0.906</td><td class="r">0.490</td></tr>
+      <tr><td>M2 整段 × 雙人（MediaPipe）</td><td>整支影片（311）</td><td class="r">0.682</td><td class="r">0.675</td><td class="r">0.700</td><td class="r">0.637</td><td class="r">0.764</td></tr>
+      <tr><td>　規則基線 ≥ L2（同測試集）</td><td>整支影片（313）</td><td class="r">0.655</td><td class="r">0.638</td><td class="r">0.649</td><td class="r">0.670</td><td class="r">0.627</td></tr>
+      <tr><td>M3 整段 × 雙人（YOLO26-pose）</td><td>整支影片（294）</td><td class="r">0.673</td><td class="r">0.669</td><td class="r">0.709</td><td class="r">0.598</td><td class="r">0.820</td></tr>
+      <tr><td>　規則基線 ≥ L1（同測試集）</td><td>整支影片（296）</td><td class="r">0.730</td><td class="r">0.640</td><td class="r">0.634</td><td class="r">0.929</td><td class="r">0.340</td></tr>
+      <tr><td>　規則基線 ≥ L2（同測試集）</td><td>整支影片（296）</td><td class="r">0.615</td><td class="r">0.612</td><td class="r">0.658</td><td class="r">0.526</td><td class="r">0.790</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="caption">M1 的整支影片結果，是把同一影片所有時間窗彙整：任一窗的攻擊機率 ≥ 0.5 即判為攻擊。M1 與 M2、M3 的測試影片集合不同（M1 只有能切出 3 秒窗的 168 支），數字不宜直接比較；M2、M3 各自與同一測試集上的規則基線比較。</p>
+
+  <div class="chart" id="chart-cls" style="margin-top:14px">
+    <p class="chart-title">整段影片 Macro-F1：模型 vs 規則基線（同一測試集）</p>
+    <p class="chart-sub">規則基線取兩個門檻中 Macro-F1 較高者</p>
+  </div>
+
+  <h3>混淆矩陣</h3>
+  <p class="caption" style="margin-top:0">列為實際類別、欄為預測類別；格內為數量與該列的比例。</p>
+  <div class="cms" id="cms"></div>
+
+  <h3>訓練過程</h3>
+  <div class="chart" id="chart-curve">
+    <p class="chart-title">驗證集 Macro-F1 隨訓練輪數的變化</p>
+    <p class="chart-sub">M3 在相鄰輪次間從 0.28 跳到 0.68，最佳輪次有相當程度的偶然性；圓點為選用的最佳輪</p>
+  </div>
+  <div class="chart" id="chart-loss" style="margin-top:14px">
+    <p class="chart-title">M1 訓練損失與驗證損失</p>
+    <p class="chart-sub">第 20 輪後訓練損失持續下降、驗證損失上升：過擬合</p>
+  </div>
+</section>
+
+<section id="exp-intent">
+  <div class="sec-id">§7　實驗四</div>
+  <h2>下一秒意圖預測（M1）</h2>
+  <div class="text">
+    <p>M1 同時預測下一秒的 X₁–X₉、風險分數與 L0–L4 等級。和「下一秒 = 現在」的持續性基線比較，模型只在風險分數上略優，等級與指數 MAE 都輸給基線，表示模型尚未學到意圖的發展趨勢。</p>
+  </div>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>預測目標</th><th>指標</th><th class="r">M1 模型</th><th class="r">持續性基線</th><th>比較</th></tr></thead>
+    <tbody>
+      <tr><td>下一秒等級 L0–L4</td><td>Accuracy</td><td class="r">0.811</td><td class="r">0.890</td><td><span class="pill bad">低於基線</span></td></tr>
+      <tr><td>下一秒 X₁–X₉</td><td>MAE</td><td class="r">0.0570</td><td class="r">0.0508</td><td><span class="pill bad">低於基線</span></td></tr>
+      <tr><td>下一秒 X₁–X₉</td><td>RMSE</td><td class="r">0.1193</td><td class="r">0.1222</td><td><span class="pill ok">略優</span></td></tr>
+      <tr><td>風險分數（0–10）</td><td>MAE</td><td class="r">0.339</td><td class="r">0.358</td><td><span class="pill ok">略優</span></td></tr>
+      <tr><td>風險分數（0–10）</td><td>RMSE</td><td class="r">0.447</td><td class="r">0.473</td><td><span class="pill ok">略優</span></td></tr>
+    </tbody>
+  </table>
+  </div>
+  <div class="chart" id="chart-idx" style="margin-top:14px">
+    <p class="chart-title">各指數的下一秒預測誤差（MAE）</p>
+    <p class="chart-sub">X₂ 拳擊姿態、X₇ 群聚、X₃ 追逐、X₆ 距離侵略誤差最大，都是變化最快的動作類指數</p>
+  </div>
+  <div class="note warn">RWF-2000 每段只有 5 秒，扣除 3 秒時間窗後，每人最多只剩 1–2 個「預測下一秒」的樣本；影片中也沒有「從正常演變成攻擊」的過程。意圖預測需要更長、包含攻擊前兆的影片（例如 UCF-Crime 或實驗室自錄情境），這是目前資料的根本限制。</div>
+</section>
+
+<section id="next">
+  <div class="sec-id">§8</div>
+  <h2>問題分析與下一步</h2>
+  <div class="text">
+    <h3 style="margin-top:4px">為什麼骨架變好，分類卻沒有變好</h3>
+    <ul class="tight">
+      <li><b>學習不穩定</b>：M2、M3 的訓練損失下降有限（約 0.72 → 0.55），驗證分數在輪次間大幅跳動，模型沒有學到穩定的規律。</li>
+      <li><b>缺少速度資訊</b>：打架最明顯的特徵是動作又快又猛，但模型只拿到各幀的關節位置，必須自行推出速度；以約 2,000 個樣本的資料量來說太難。</li>
+      <li><b>兩人特徵只取平均</b>：目前 ST-GCN 先分別處理兩個人，最後才取平均，「誰攻擊誰」的互動關係在過程中流失。</li>
+      <li><b>樣本品質</b>：YOLO26-pose 版本中有 502 個樣本只取得一個人的骨架，另有 131 支影片完全沒有骨架。</li>
+    </ul>
+    <p>文獻上以骨架為基礎的 RWF-2000 方法可達接近 90% 的準確率（如 ECCV 2020 的 SPIL，以點雲方式建模人與人的互動），表示骨架路線本身可行，關鍵在互動與速度的建模。</p>
+    <h3>預計工作</h3>
+  </div>
+  <div class="tbl-wrap">
+  <table>
+    <thead><tr><th>項目</th><th>目的</th><th>預估</th></tr></thead>
+    <tbody>
+      <tr><td>手工特徵 + 傳統分類器對照（關節速度、兩人距離與接近速度等）</td><td>快速確認骨架資料本身的可分辨程度，作為論文比較基準</td><td>1 小時</td></tr>
+      <tr><td>模型輸入加入關節速度；兩人特徵改為交互而非平均</td><td>直接針對上述瓶頸，預期提升最大</td><td>半天</td></tr>
+      <tr><td>即時系統支援雙人輸入</td><td>模型達標後接入：即時挑出最可能衝突的兩人送入模型</td><td>半天</td></tr>
+      <tr><td>以武器資料集微調 YOLO（X₁）</td><td>取代目前以 COCO 刀具類別近似的做法，支援持械攻擊類型</td><td>依資料取得</td></tr>
+      <tr><td>取得較長的攻擊前兆影片（UCF-Crime 或自錄）</td><td>讓「下一秒意圖預測」有可學習的資料</td><td>依資料取得</td></tr>
+      <tr><td>偵測端 IoU / mAP 評估</td><td>完成研究計畫列出的偵測評估指標</td><td>需標註資料</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<footer class="text">
+  數字取自 <code>STGCN/logs/</code> 下的評估報告與訓練紀錄（eval_rwf2000_test.json、eval_clips_test.json、eval_clips_yolopose_test.json、train_*.csv），以及偵測與骨架比較實驗的輸出。圖 3 只繪製骨架座標，不含資料集原始影像。
+</footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  function el(tag, attrs, parent) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+  function tipFor(box) {
+    var t = box.querySelector(".tip");
+    if (!t) { t = document.createElement("div"); t.className = "tip"; t.hidden = true; box.appendChild(t); }
+    return t;
+  }
+  function showTip(box, html, x, y) {
+    var t = tipFor(box);
+    t.innerHTML = html; t.hidden = false;
+    var w = box.clientWidth;
+    t.style.left = Math.min(Math.max(x, 80), w - 80) + "px";
+    t.style.top = Math.max(y, 40) + "px";
+  }
+  function hideTip(box) { var t = box.querySelector(".tip"); if (t) t.hidden = true; }
+  function local(box, svg, evt, svgY) {
+    var r = svg.getBoundingClientRect(), b = box.getBoundingClientRect(), vb = svg.viewBox.baseVal;
+    var s = r.width / vb.width;
+    return { x: (evt.clientX - r.left) / s, px: evt.clientX - b.left, py: r.top - b.top + svgY * s, s: s, left: r.left - b.left, top: r.top - b.top };
+  }
+
+  function hbar(id, rows, opt) {
+    var box = document.getElementById(id);
+    var W = 640, rowH = opt.rowH || 30, padL = opt.padL || 170, padR = 60, padT = 6;
+    var H = padT + rows.length * rowH + 26;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": opt.label }, box);
+    var x = function (v) { return padL + (W - padL - padR) * v / opt.max; };
+    opt.ticks.forEach(function (t) {
+      el("line", { x1: x(t), x2: x(t), y1: padT, y2: H - 22, "class": "grid" }, svg);
+      el("text", { x: x(t), y: H - 6, "text-anchor": "middle", "class": "tick" }, svg).textContent = opt.fmtTick(t);
+    });
+    el("line", { x1: padL, x2: padL, y1: padT, y2: H - 22, "class": "axis" }, svg);
+    rows.forEach(function (r, i) {
+      var y = padT + i * rowH + rowH * 0.2, h = rowH * 0.6;
+      el("text", { x: padL - 10, y: y + h / 2 + 4, "text-anchor": "end", "font-size": 12.5 }, svg).textContent = r.label;
+      var wv = Math.max(6, x(r.value) - padL);
+      var fill = r.muted ? css("--muted-bar") : css("--s1");
+      var bar = el("path", { d: "M" + padL + "," + y + " h" + (wv - 4) + " a4,4 0 0 1 4,4 v" + (h - 8) + " a4,4 0 0 1 -4,4 h" + (-(wv - 4)) + " z", fill: fill }, svg);
+      el("text", { x: padL + wv + 6, y: y + h / 2 + 4, "class": "val" }, svg).textContent = opt.fmt(r.value);
+      var hit = el("rect", { x: 0, y: y - rowH * 0.2, width: W, height: rowH, fill: "transparent" }, svg);
+      hit.addEventListener("mousemove", function (e) {
+        var p = local(box, svg, e, y);
+        bar.setAttribute("opacity", ".8");
+        showTip(box, "<b>" + r.label + "</b><br>" + opt.fmt(r.value) + (r.note ? "<br>" + r.note : ""), p.px, p.py);
+      });
+      hit.addEventListener("mouseleave", function () { bar.setAttribute("opacity", "1"); hideTip(box); });
+    });
+  }
+
+  function groupedBar(id, groups, series, opt) {
+    var box = document.getElementById(id);
+    var lg = document.createElement("div"); lg.className = "legend";
+    lg.innerHTML = series.map(function (s) { return '<span><i class="box" style="background:var(' + s.color + ')"></i>' + s.name + "</span>"; }).join("");
+    box.appendChild(lg);
+    var W = 640, H = 250, padL = 44, padR = 12, padT = 18, padB = 40;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": opt.label }, box);
+    var y = function (v) { return padT + (H - padT - padB) * (1 - (v - opt.min) / (opt.max - opt.min)); };
+    opt.ticks.forEach(function (t) {
+      el("line", { x1: padL, x2: W - padR, y1: y(t), y2: y(t), "class": "grid" }, svg);
+      el("text", { x: padL - 6, y: y(t) + 4, "text-anchor": "end", "class": "tick" }, svg).textContent = t.toFixed(2);
+    });
+    var gw = (W - padL - padR) / groups.length, bw = Math.min(56, gw * 0.28), gap = 2;
+    groups.forEach(function (g, gi) {
+      var cx = padL + gw * (gi + 0.5);
+      el("text", { x: cx, y: H - 14, "text-anchor": "middle", "font-size": 12.5 }, svg).textContent = g.name;
+      series.forEach(function (s, si) {
+        var v = g.values[si], x0 = cx - bw - gap / 2 + si * (bw + gap);
+        var top = y(v), base = y(opt.min), h = base - top;
+        var bar = el("path", { d: "M" + x0 + "," + base + " v" + (-(h - 4)) + " a4,4 0 0 1 4,-4 h" + (bw - 8) + " a4,4 0 0 1 4,4 v" + (h - 4) + " z", fill: css(s.color) }, svg);
+        el("text", { x: x0 + bw / 2, y: top - 6, "text-anchor": "middle", "class": "val" }, svg).textContent = v.toFixed(3);
+        var hit = el("rect", { x: x0 - 1, y: padT, width: bw + 2, height: base - padT, fill: "transparent" }, svg);
+        hit.addEventListener("mousemove", function (e) {
+          var p = local(box, svg, e, top);
+          bar.setAttribute("opacity", ".8");
+          showTip(box, "<b>" + g.name + "・" + s.name + "</b><br>Macro-F1 " + v.toFixed(3) + (g.notes && g.notes[si] ? "<br>" + g.notes[si] : ""), p.px, p.py);
+        });
+        hit.addEventListener("mouseleave", function () { bar.setAttribute("opacity", "1"); hideTip(box); });
+      });
+    });
+    el("line", { x1: padL, x2: W - padR, y1: y(opt.min), y2: y(opt.min), "class": "axis" }, svg);
+  }
+
+  function lines(id, series, opt) {
+    var box = document.getElementById(id);
+    var lg = document.createElement("div"); lg.className = "legend";
+    lg.innerHTML = series.map(function (s) { return '<span><i style="background:var(' + s.color + ')"></i>' + s.name + "</span>"; }).join("");
+    box.appendChild(lg);
+    var W = 760, H = 270, padL = 46, padR = 60, padT = 12, padB = 32;
+    var svg = el("svg", { viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": opt.label }, box);
+    var xmax = Math.max.apply(null, series.map(function (s) { return s.data.length; }));
+    var x = function (i) { return padL + (W - padL - padR) * (i - 1) / (xmax - 1); };
+    var y = function (v) { return padT + (H - padT - padB) * (1 - (v - opt.min) / (opt.max - opt.min)); };
+    opt.ticks.forEach(function (t) {
+      el("line", { x1: padL, x2: W - padR, y1: y(t), y2: y(t), "class": "grid" }, svg);
+      el("text", { x: padL - 6, y: y(t) + 4, "text-anchor": "end", "class": "tick" }, svg).textContent = opt.fmtTick(t);
+    });
+    el("text", { x: x(1), y: H - 10, "text-anchor": "middle", "class": "tick" }, svg).textContent = "1";
+    for (var e = 10; e <= xmax; e += 10) el("text", { x: x(e), y: H - 10, "text-anchor": "middle", "class": "tick" }, svg).textContent = e;
+    el("text", { x: W - padR + 10, y: H - 10, "class": "tick" }, svg).textContent = "輪";
+    el("line", { x1: padL, x2: W - padR, y1: H - padB, y2: H - padB, "class": "axis" }, svg);
+    var ends = [];
+    series.forEach(function (s) {
+      var d = s.data.map(function (v, i) { return (i ? "L" : "M") + x(i + 1).toFixed(1) + "," + y(v).toFixed(1); }).join("");
+      el("path", { d: d, fill: "none", stroke: css(s.color), "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+      if (s.best) el("circle", { cx: x(s.best), cy: y(s.data[s.best - 1]), r: 4.5, fill: css(s.color), stroke: css("--paper"), "stroke-width": 2 }, svg);
+      ends.push({ s: s, yv: y(s.data[s.data.length - 1]), xv: x(s.data.length) });
+    });
+    ends.sort(function (a, b) { return a.yv - b.yv; });
+    for (var i = 1; i < ends.length; i++) if (ends[i].yv - ends[i - 1].yv < 14) ends[i].yv = ends[i - 1].yv + 14;
+    ends.forEach(function (en) { el("text", { x: en.xv + 6, y: en.yv + 4, "font-size": 12 }, svg).textContent = en.s.short; });
+    var cross = el("line", { y1: padT, y2: H - padB, "class": "axis", "stroke-dasharray": "3 3", visibility: "hidden" }, svg);
+    var hit = el("rect", { x: padL, y: padT, width: W - padL - padR, height: H - padT - padB, fill: "transparent" }, svg);
+    hit.addEventListener("mousemove", function (ev) {
+      var p = local(box, svg, ev, padT);
+      var k = Math.round((p.x - padL) / (W - padL - padR) * (xmax - 1)) + 1;
+      if (k < 1 || k > xmax) return;
+      cross.setAttribute("x1", x(k)); cross.setAttribute("x2", x(k)); cross.setAttribute("visibility", "visible");
+      var rows = series.filter(function (s) { return k <= s.data.length; }).map(function (s) {
+        return '<span style="color:var(' + s.color + ')">●</span> ' + s.short + "：" + opt.fmt(s.data[k - 1]);
+      });
+      showTip(box, "<b>第 " + k + " 輪</b><br>" + rows.join("<br>"), p.left + x(k) * p.s, p.py + 46);
+    });
+    hit.addEventListener("mouseleave", function () { cross.setAttribute("visibility", "hidden"); hideTip(box); });
+  }
+
+  function cms() {
+    var items = [
+      { t: "M3 整段 × 雙人（YOLO26-pose）", s: "測試集 296 支", m: [[82, 18], [79, 117]], f: "Macro-F1 0.668・Top-1 0.672" },
+      { t: "規則基線 ≥ L2（同 M3 測試集）", s: "測試集 296 支", m: [[79, 21], [93, 103]], f: "Macro-F1 0.612・Top-1 0.615" },
+      { t: "M2 整段 × 雙人（MediaPipe）", s: "測試集 313 支", m: [[84, 26], [73, 130]], f: "Macro-F1 0.677・Top-1 0.684" },
+      { t: "M1 逐人時間窗，彙整到整支影片", s: "測試集 168 支", m: [[25, 26], [11, 106]], f: "Macro-F1 0.713・Top-1 0.780" }
+    ];
+    var labels = ["正常", "攻擊"];
+    document.getElementById("cms").innerHTML = items.map(function (it) {
+      var cells = it.m.map(function (row, r) {
+        var sum = row[0] + row[1];
+        return '<div class="rh">實際' + labels[r] + "</div>" + row.map(function (v, c) {
+          var p = sum ? v / sum : 0;
+          var bg = "color-mix(in srgb, var(--s1) " + Math.round(p * 85) + "%, var(--cm-0))";
+          var fg = p > 0.55 ? "#ffffff" : "var(--ink)";
+          return '<div class="cm-cell" style="background:' + bg + ";color:" + fg + '" title="實際' + labels[r] + " → 預測" + labels[c] + "：" + v + "（" + Math.round(p * 100) + '%）"><b>' + v + "</b><span>" + Math.round(p * 100) + "%</span></div>";
+        }).join("");
+      }).join("");
+      return '<div class="cm"><h4>' + it.t + '</h4><div class="sub">' + it.s + '</div><div class="cm-grid"><div></div><div class="h">預測正常</div><div class="h">預測攻擊</div>' + cells + '</div><div class="foot">' + it.f + "</div></div>";
+    }).join("");
+  }
+
+  function render() {
+    document.querySelectorAll(".chart svg, .chart .legend, .chart .tip").forEach(function (n) { n.remove(); });
+    hbar("chart-ahp", [
+      { label: "X₁ 武器準備", value: 0.268 }, { label: "X₂ 拳擊姿態", value: 0.154 }, { label: "X₆ 距離侵略", value: 0.144 },
+      { label: "X₃ 追逐衝刺", value: 0.093 }, { label: "X₅ 尾隨", value: 0.085 }, { label: "X₈ 歷史風險", value: 0.085 },
+      { label: "X₇ 群聚對峙", value: 0.071 }, { label: "X₄ 徘徊", value: 0.050 }, { label: "X₉ 空間脈絡", value: 0.050 }
+    ], { label: "AHP 權重", max: 0.3, ticks: [0, 0.1, 0.2, 0.3], fmtTick: function (t) { return t.toFixed(1); }, fmt: function (v) { return v.toFixed(3); }, rowH: 28, padL: 120 });
+    hbar("chart-det", [
+      { label: "yolo26n（8.3.0，錯誤）", value: 3, muted: true, note: "版本過舊，輸出解碼錯誤" },
+      { label: "yolo26n（8.4.212）", value: 73 }, { label: "yolo26s", value: 75 },
+      { label: "yolo26m", value: 80 }, { label: "yolo26l", value: 82, note: "離線抽取採用" }
+    ], { label: "人物偵測率", max: 100, ticks: [0, 25, 50, 75, 100], fmtTick: function (t) { return t + "%"; }, fmt: function (v) { return v + "%"; }, padL: 160 });
+    hbar("chart-pose", [
+      { label: "MediaPipe", value: 40, muted: true, note: "371 人次・92 ms/幀" },
+      { label: "YOLO26n-pose", value: 85, note: "239 人次・13 ms/幀" },
+      { label: "YOLO26s-pose", value: 83, note: "204 人次・13 ms/幀" },
+      { label: "YOLO26m-pose", value: 81, note: "188 人次・13 ms/幀" }
+    ], { label: "可信骨架比例", max: 100, ticks: [0, 50, 100], fmtTick: function (t) { return t + "%"; }, fmt: function (v) { return v + "%"; }, padL: 116 });
+    hbar("chart-cov", [
+      { label: "MediaPipe 原設定", value: 26, muted: true, note: "2,903 支影片" },
+      { label: "MediaPipe 調整後", value: 53, muted: true, note: "267 支影片" },
+      { label: "YOLO26-pose", value: 86, note: "2,972 支影片" }
+    ], { label: "骨架覆蓋率", max: 100, ticks: [0, 50, 100], fmtTick: function (t) { return t + "%"; }, fmt: function (v) { return v + "%"; }, padL: 130 });
+    groupedBar("chart-cls", [
+      { name: "M2（MediaPipe）", values: [0.677, 0.638], notes: ["測試集 313 支", "門檻 ≥ L2"] },
+      { name: "M3（YOLO26-pose）", values: [0.668, 0.640], notes: ["測試集 296 支", "門檻 ≥ L1"] }
+    ], [{ name: "ST-GCN + LSTM 模型", color: "--s1" }, { name: "規則基線（X₁–X₉ + AHP）", color: "--s2" }],
+      { label: "Macro-F1 比較", min: 0.5, max: 0.75, ticks: [0.5, 0.55, 0.6, 0.65, 0.7, 0.75] });
+    lines("chart-curve", [
+      { name: "M1 逐人時間窗", short: "M1", color: "--s1", best: 40, data: [0.624,0.574,0.643,0.66,0.624,0.654,0.636,0.647,0.667,0.627,0.683,0.676,0.653,0.656,0.671,0.636,0.652,0.667,0.672,0.658,0.644,0.656,0.646,0.652,0.661,0.674,0.667,0.623,0.666,0.677,0.679,0.678,0.672,0.681,0.646,0.65,0.678,0.684,0.675,0.704,0.678,0.683,0.655,0.686,0.655,0.666,0.65,0.663,0.648,0.663,0.673,0.685,0.657,0.642,0.638,0.653,0.641,0.646,0.661,0.643,0.679,0.672,0.665,0.668,0.655,0.677] },
+      { name: "M2 整段 × 雙人（MediaPipe）", short: "M2", color: "--s2", best: 7, data: [0.284,0.398,0.532,0.652,0.634,0.664,0.667,0.631,0.612,0.602,0.616,0.654,0.548,0.664,0.582,0.596,0.647,0.642,0.636,0.631,0.622,0.631,0.653,0.628,0.625,0.658,0.631] },
+      { name: "M3 整段 × 雙人（YOLO26-pose）", short: "M3", color: "--s3", best: 30, data: [0.29,0.282,0.288,0.412,0.307,0.28,0.32,0.487,0.542,0.469,0.608,0.615,0.643,0.372,0.409,0.571,0.374,0.472,0.517,0.517,0.347,0.53,0.574,0.524,0.447,0.508,0.525,0.407,0.515,0.683,0.501,0.627,0.617,0.538,0.54,0.498,0.421,0.517,0.554,0.614,0.573,0.583,0.51,0.546,0.623,0.521,0.619,0.6,0.652,0.662] }
+    ], { label: "驗證集 Macro-F1", min: 0.2, max: 0.8, ticks: [0.2, 0.4, 0.6, 0.8], fmtTick: function (t) { return t.toFixed(1); }, fmt: function (v) { return v.toFixed(3); } });
+    lines("chart-loss", [
+      { name: "訓練損失", short: "訓練", color: "--s1", data: [2.288,1.676,1.386,1.301,1.268,1.231,1.188,1.149,1.129,1.125,1.091,1.077,1.074,1.055,1.052,1.029,1.022,1.018,0.991,0.986,0.971,0.96,0.95,0.947,0.912,0.917,0.9,0.878,0.857,0.862,0.854,0.831,0.826,0.792,0.781,0.766,0.769,0.734,0.717,0.688,0.678,0.669,0.646,0.626,0.608,0.6,0.573,0.563,0.544,0.519,0.511,0.492,0.478,0.469,0.442,0.436,0.414,0.414,0.382,0.374,0.374,0.367,0.343,0.343,0.33,0.312] },
+      { name: "驗證損失", short: "驗證", color: "--s2", data: [2.016,1.544,1.358,1.32,1.42,1.298,1.358,1.274,1.266,1.331,1.23,1.255,1.286,1.332,1.202,1.299,1.245,1.226,1.231,1.263,1.202,1.197,1.291,1.191,1.297,1.352,1.221,1.39,1.385,1.377,1.327,1.233,1.307,1.351,1.479,1.352,1.413,1.332,1.601,1.422,1.378,1.422,1.567,1.483,1.653,1.639,1.706,1.645,1.632,1.683,1.622,1.797,1.81,1.848,1.968,1.929,1.974,1.946,1.978,1.949,1.979,1.908,1.984,1.989,2.119,1.997] }
+    ], { label: "M1 損失曲線", min: 0, max: 2.4, ticks: [0, 0.8, 1.6, 2.4], fmtTick: function (t) { return t.toFixed(1); }, fmt: function (v) { return v.toFixed(3); } });
+    hbar("chart-idx", [
+      { label: "X₂ 拳擊姿態", value: 0.1515 }, { label: "X₇ 群聚對峙", value: 0.1218 }, { label: "X₃ 追逐衝刺", value: 0.1197 },
+      { label: "X₆ 距離侵略", value: 0.0994 }, { label: "X₈ 歷史風險", value: 0.0092 }, { label: "X₅ 尾隨", value: 0.0047 },
+      { label: "X₉ 空間脈絡", value: 0.0043 }, { label: "X₁ 武器準備", value: 0.0016 }, { label: "X₄ 徘徊", value: 0.0011 }
+    ], { label: "各指數 MAE", max: 0.16, ticks: [0, 0.04, 0.08, 0.12, 0.16], fmtTick: function (t) { return t.toFixed(2); }, fmt: function (v) { return v.toFixed(4); }, rowH: 28, padL: 120 });
+  }
+
+  cms();
+  render();
+  try {
+    var mq = window.matchMedia("(prefers-color-scheme: dark)");
+    if (mq.addEventListener) mq.addEventListener("change", render);
+    new MutationObserver(render).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  } catch (e) { /* 主題監聽不可用時維持初次繪製 */ }
+})();
+</script>

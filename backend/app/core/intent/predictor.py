@@ -44,6 +44,10 @@ class IntentPredictor:
             device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
             ckpt = torch.load(str(p), map_location=device, weights_only=True)
             config = ckpt.get("config", {})
+            if config.get("arch") == "pair" or config.get("task") == "classify":
+                print(f"[INTENT] {p} 是雙人攻擊類型分類模型（只輸出攻擊類型，需兩人輸入），"
+                      "不是意圖預測模型；即時系統維持規則 + AHP 基線模式")
+                return None
             model = build_model(config).to(device)
             model.load_state_dict(ckpt["model_state"])
             model.eval()
