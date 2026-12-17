@@ -1,8 +1,11 @@
 """X1 武器準備：武器偵測。
 
-預設用 COCO 預訓練的 YOLO26 偵測 knife / scissors / baseball bat；
-研究計畫的微調模型（UCF-Crime / RWF-2000 / 自建武器資料集）訓練好後，
-設定環境變數 WEAPON_MODEL_PATH 指向該權重，該模型的所有類別都會被視為武器。
+優先順序：
+  1. 環境變數 WEAPON_MODEL_PATH 指定的權重
+  2. weights/weapon_yolo26s.pt：以 OD-WeaponDetection 刀／手槍資料 + 監視器負樣本微調的 YOLO26s
+     （STGCN/scripts/prepare_weapon_dataset.py → train_weapon_detector.py）
+  3. 退回 COCO 預訓練 yolo26n 的 knife / scissors / baseball bat（沒有「槍」類別，監視器畫面幾乎偵測不到）
+自訂模型的所有類別都視為武器。
 """
 import os
 import threading
@@ -25,6 +28,8 @@ class WeaponDetector:
         from ultralytics import YOLO
 
         custom = model_path or os.getenv("WEAPON_MODEL_PATH", "").strip()
+        if not custom and (WEIGHTS_DIR / "weapon_yolo26s.pt").is_file():
+            custom = str(WEIGHTS_DIR / "weapon_yolo26s.pt")
         if custom and Path(custom).is_file():
             self.model = YOLO(custom)
             self.class_map: Optional[Dict[int, str]] = None   # 自訂模型：全部類別皆為武器

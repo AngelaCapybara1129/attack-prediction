@@ -118,6 +118,9 @@ export interface LivePerson {
   action: string | null
   action_name: string | null
   action_conf: number | null
+  /** 雙人攻擊類型模型：攻擊機率（1 − P[正常]）與互動對象的 person_id */
+  attack_prob?: number | null
+  attack_partner?: number | null
   predicted_next: IndexMap | null
   predicted_level: RiskLevel | null
   camera_path: CameraPathItem[]

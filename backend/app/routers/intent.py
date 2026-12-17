@@ -8,6 +8,7 @@ from app.core.intent.constants import (
     INDEX_CRITERIA, INDEX_KEYS, INDEX_NAMES, LEVEL_COLOR_NAME, LEVEL_REACTION, LEVELS, RISK_SCALE, SCORE_THRESHOLDS,
 )
 from app.core.intent.predictor import get_predictor, predictor_status
+from app.core.intent.pair_classifier import attack_classifier_status, get_attack_classifier
 from app.core.intent.risk import RULES
 from app.core.rag.service import get_rag_service
 from app.models.user import User
@@ -64,6 +65,7 @@ def system_status(_: User = Depends(get_current_user)):
     rag = get_rag_service()
     return {
         "model": predictor_status(),
+        "attack_model": attack_classifier_status(),
         "vector_store": {"backend": rag.store.backend, "count": rag.store.count()},
         "websocket_subscribers": broker.subscriber_count,
         "tasks": registry.list_tasks(),
@@ -72,6 +74,7 @@ def system_status(_: User = Depends(get_current_user)):
 
 @router.post("/model/reload", openapi_extra={"security": SECURITY_SCHEMA})
 def reload_model(_: User = Depends(require_admin)):
-    """重新載入 STGCN/checkpoints/intent_model.pt（訓練完成後不必重啟後端；下一個任務生效）。"""
+    """重新載入意圖模型 intent_model.pt 與雙人攻擊類型融合模型（訓練完成後不必重啟後端；下一個任務生效）。"""
     get_predictor(reload=True)
-    return predictor_status()
+    get_attack_classifier(reload=True)
+    return {**predictor_status(), "attack_model": attack_classifier_status()}

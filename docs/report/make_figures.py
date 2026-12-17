@@ -228,3 +228,90 @@ hbar("fig11_index_mae.png", [("X₂ 拳擊姿態", .1515), ("X₇ 群聚對峙",
                              ("X₉ 空間脈絡", .0043), ("X₁ 武器準備", .0016), ("X₄ 徘徊", .0011)],
      0.16, lambda v: f"{v:.4f}", "下一秒預測 MAE", size=(6.4, 3.3))
 print("figures →", OUT)
+
+
+# ---------------------------------------------------------------- 12/2026 新增：雙人互動模型、UCF-Crime、刀槍偵測器
+import csv  # noqa: E402
+
+LOGS = Path(__file__).resolve().parents[2] / "STGCN" / "logs"
+
+hbar("fig12_pair_compare.png", [("規則基線（X₁–X₉ + AHP）", .640, True), ("M3 ST-GCN + LSTM", .668, True),
+                                ("手工特徵 + 梯度提升", .747), ("雙人互動模型（5 種子平均）", .765),
+                                ("雙人互動模型 5 個集成", .773), ("集成 + 手工特徵融合", .803)],
+     1.0, lambda v: f"{v:.3f}", "RWF-2000 測試集 Macro-F1（296 支影片）", size=(6.4, 2.9), ticks=[0, .25, .5, .75, 1])
+
+
+def pair_curve():
+    rows = list(csv.DictReader(open(LOGS / "train_classify_20261212_205753.csv", encoding="utf-8")))
+    pair = [float(r["val_action_f1"]) for r in rows]
+    fig, ax = plt.subplots(figsize=(7.0, 3.0))
+    ax.plot(range(1, len(M3) + 1), M3, color=GRAY, lw=1.8, label="M3 ST-GCN + LSTM（舊）")
+    ax.plot(range(1, len(pair) + 1), pair, color=BLUE, lw=1.8, label="雙人互動模型（種子 1）")
+    b = max(range(len(pair)), key=lambda i: pair[i])
+    ax.plot([b + 1], [pair[b]], "o", color=BLUE, ms=6, mec="white", mew=1.5)
+    ax.set_xlabel("訓練輪數")
+    ax.set_ylabel("驗證集 Macro-F1")
+    ax.set_ylim(0.2, 0.9)
+    ax.legend(frameon=False, fontsize=8.5, loc="lower right")
+    style(ax, "y")
+    save(fig, "fig13_pair_curve.png")
+
+
+pair_curve()
+
+
+def cm_plot(ax, m, labels, title):
+    rows = [max(1, sum(r)) for r in m]
+    pct = [[v / rows[i] for v in r] for i, r in enumerate(m)]
+    ax.imshow(pct, cmap="Blues", vmin=0, vmax=1)
+    n = len(m)
+    for i in range(n):
+        for j in range(n):
+            ax.text(j, i, f"{m[i][j]}\n{pct[i][j]:.0%}", ha="center", va="center", fontsize=11,
+                    color="white" if pct[i][j] > 0.55 else INK)
+    ax.set_xticks(range(n), [f"預測{l}" for l in labels], fontsize=9.5)
+    ax.set_yticks(range(n), [f"實際{l}" for l in labels], fontsize=9.5)
+    ax.set_title(title, fontsize=10, color=INK)
+    for s in ax.spines.values():
+        s.set_visible(False)
+    ax.tick_params(length=0)
+
+
+def pair_confusion():
+    fig, axes = plt.subplots(1, 2, figsize=(9.4, 3.9), gridspec_kw={"width_ratios": [2, 3]})
+    cm_plot(axes[0], [[81, 19], [35, 161]], ["正常", "打架"],
+            "RWF-2000 測試集（只用 RWF 訓練）\n集成 + 手工特徵融合・Macro-F1 0.803")
+    cm_plot(axes[1], [[318, 28, 62], [8, 22, 26], [35, 29, 28]], ["正常", "打架", "武器"],
+            "UCF-Crime 測試集（RWF + UCF 合併訓練）\n集成 + 手工特徵融合・Macro-F1 0.474")
+    save(fig, "fig14_pair_confusion.png")
+
+
+pair_confusion()
+
+
+def weapon_tradeoff():
+    import json
+    single = json.load(open(LOGS / "weapon_l4_weapon_yolo26s.json", encoding="utf-8"))["grid"]
+    comb = [r for r in json.load(open(LOGS / "l4_combined.json", encoding="utf-8"))["rows"] if r["agg"] == 0.5]
+    fig, ax = plt.subplots(figsize=(6.6, 3.8))
+    xs = [r["Testing_Normal_Videos_Anomaly"] * 100 for r in single]
+    ys = [r["hit_rate"] * 100 for r in single]
+    ax.scatter(xs, ys, s=26, color=BLUE, label="只看武器（25 種門檻組合）", zorder=3)
+    ax.scatter([r["normal_fa"] * 100 for r in comb], [r["hit_rate"] * 100 for r in comb], s=26, marker="s",
+               color=ORANGE, label="武器 + 攻擊行為 A ≥ 0.5", zorder=3)
+    ax.scatter([0], [0], s=60, color=GRAY, marker="X", label="COCO 偵測器（任何門檻）", zorder=4)
+    for r, txt, dx, dy in [(next(r for r in single if r["conf"] == 0.3 and r["dur"] == 1.0), "預設 0.3／1 秒", 0.5, 1.5),
+                           (next(r for r in single if r["conf"] == 0.7 and r["dur"] == 3.0), "計畫書 0.7／3 秒", 0.6, 1.8)]:
+        x, y = r["Testing_Normal_Videos_Anomaly"] * 100, r["hit_rate"] * 100
+        ax.scatter([x], [y], s=110, facecolors="none", edgecolors=INK, linewidths=1.4, zorder=5)
+        ax.annotate(txt, (x, y), (x + dx, y + dy), fontsize=8.5, color=INK)
+    ax.set_xlabel("正常影片誤觸發 L4 的比例（%）")
+    ax.set_ylabel("搶劫／槍擊影片觸發 L4 的比例（%）")
+    ax.set_xlim(-1, 20)
+    ax.set_ylim(-2, 58)
+    ax.legend(frameon=False, fontsize=8.5, loc="upper left")
+    style(ax, "both")
+    save(fig, "fig15_weapon_tradeoff.png")
+
+
+weapon_tradeoff()

@@ -27,6 +27,7 @@ from app.core.intent import registry
 from app.core.intent.constants import LEVEL_BGR
 from app.core.intent.engine import IntentEngine
 from app.core.intent.features import PersonObservation, WeaponObservation
+from app.core.intent.pair_classifier import get_attack_classifier
 from app.core.intent.predictor import get_predictor
 from app.core.intent.keypoints import pose_from_result
 from app.core.intent.skeleton import crop_landmarks_to_frame
@@ -552,7 +553,7 @@ def run_detection_multi_reid(
         except Exception as e:
             print(f"⚠️ 武器偵測器載入失敗，X1 將維持 0: {e}")
 
-    engine = IntentEngine(task_id=task_id, predictor=get_predictor())
+    engine = IntentEngine(task_id=task_id, predictor=get_predictor(), attack_clf=get_attack_classifier())
     registry.register(engine)
 
     try:

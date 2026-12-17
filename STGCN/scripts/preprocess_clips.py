@@ -107,7 +107,7 @@ def build_clip_samples(session: Path, args, classes: List[str], stats: Counter) 
     label = map_label(session_raw_label(meta), args.taxonomy)
     segs = args.ann.get(Path(str(meta.get("video") or "")).name)
     long_video = len(samples) > 1 and float(meta.get("frames") or 0) / float(meta.get("fps") or 30) > args.window_sec * 2
-    if segs is not None or label == "normal" or not long_video:
+    if segs or label == "normal" or not long_video or meta.get("dataset") == "rwf2000":
         return samples
     # 只有影片層級標籤的長影片（UCF-Crime 訓練集）：整段大多是正常畫面，不能整段標成攻擊
     if args.weak_policy == "skip":
@@ -259,8 +259,13 @@ def main():
         for i, session in enumerate(sessions, 1):
             meta = load_meta(session)
             split = assign_split(session, meta)
-            if Path(str(meta.get("video") or "")).name in args.ann:
-                split = "test"      # 有逐段標註的影片 = UCF-Crime 官方測試集
+            vname = Path(str(meta.get("video") or "")).name
+            raw_lab = map_label(session_raw_label(meta), args.taxonomy)
+            if args.ann.get(vname):
+                split = "test"      # 有攻擊時段標註的影片 = UCF-Crime 官方測試集（攻擊部分）
+            elif args.ann and raw_lab not in (None, "normal") and split == "test" and meta.get("dataset") != "rwf2000":
+                split = "val"       # 只有影片層級弱標籤的攻擊影片不放測試集：測試集只用有逐段標註的
+            # 正常影片（含標註檔中 -1 的官方測試正常影片）照一般方式切分，訓練集才有監視器的正常畫面
             samples = build_clip_samples(session, args, classes, stats)
             if args.max_per_session:
                 # 每個類別各自均勻抽樣，避免長影片裡少數的攻擊視窗被抽掉

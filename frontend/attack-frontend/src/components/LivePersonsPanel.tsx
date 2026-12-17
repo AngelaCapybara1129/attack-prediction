@@ -89,6 +89,8 @@ export default function LivePersonsPanel({ taskId }: LivePersonsPanelProps) {
                     <span className="rounded bg-indigo-100 px-1 py-0.5 text-[10px] text-indigo-800">
                       <Activity className="mr-0.5 inline h-2.5 w-2.5" />
                       {ACTION_NAMES[p.action] ?? p.action}
+                      {p.attack_prob != null && ` ${(p.attack_prob * 100).toFixed(0)}%`}
+                      {p.attack_partner != null && ` ↔ #${p.attack_partner}`}
                     </span>
                   )}
                 </div>

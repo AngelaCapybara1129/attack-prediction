@@ -57,16 +57,29 @@ def test_resample_and_normalize_shapes():
 
 
 # --------------------------------------------------------------------------- 風險規則
-def test_weapon_rule_requires_three_seconds():
+def test_weapon_rule_requires_duration():
+    """L4：X1 ≥ L4_WEAPON_CONF 持續 ≥ L4_WEAPON_SEC 才觸發（預設 0.3 / 1 s，計畫書原始值 0.7 / 3 s）。"""
+    from app.core.intent.risk import L4_WEAPON_CONF, L4_WEAPON_SEC
     eng = RiskEngine()
     x = np.zeros(9, np.float32)
-    x[0] = 0.9
+    x[0] = max(0.9, L4_WEAPON_CONF)
     levels = []
-    for i in range(36):                  # 10 fps × 3.6 s
+    for i in range(int(L4_WEAPON_SEC * 10) + 6):     # 10 fps，比門檻多 0.5 s
         res = eng.evaluate(1, i * 0.1, x)
         levels.append((round(i * 0.1, 1), res.level, res.rule_level))
-    assert all(rl != "L4" for t, _, rl in levels if t < 2.9)
+    assert all(rl != "L4" for t, _, rl in levels if t < L4_WEAPON_SEC - 0.1)
     assert levels[-1][1] == "L4" and levels[-1][2] == "L4"
+
+
+def test_weapon_rule_ignores_low_confidence():
+    from app.core.intent.risk import L4_WEAPON_CONF
+    eng = RiskEngine()
+    x = np.zeros(9, np.float32)
+    x[0] = L4_WEAPON_CONF - 0.1
+    res = None
+    for i in range(50):
+        res = eng.evaluate(2, i * 0.1, x)
+    assert res.rule_level != "L4"
 
 
 def test_level_hold_down_hysteresis():
@@ -180,3 +193,84 @@ def test_dual_channel_forward_shapes():
     assert out["level_logits"].shape == (2, 5)
     assert float(out["risk"].min()) >= 0.0 and float(out["risk"].max()) <= 10.0
     assert STGCN()(skel).shape == (2, 3)
+
+
+# ---------------------------------------------------------------- 雙人攻擊類型模型接入即時引擎
+def _pose_px(cx: float, h: float = 340.0, foot: float = 700.0, t: float = 0.0, swing: float = 0.0) -> np.ndarray:
+    """簡單的站姿 33 點像素骨架（以腳底 foot、中心 cx、身高 h），swing 讓手腕前後擺動。"""
+    lm = np.zeros((33, 3), np.float32)
+    top = foot - h
+    for j in range(33):
+        lm[j] = (cx, top + h * (0.1 + 0.85 * j / 32), 0.0)
+    lm[23, :2] = (cx - 15, top + 0.55 * h)
+    lm[24, :2] = (cx + 15, top + 0.55 * h)
+    lm[11, :2] = (cx - 25, top + 0.25 * h)
+    lm[12, :2] = (cx + 25, top + 0.25 * h)
+    lm[15, :2] = (cx - 40 + swing * np.sin(8 * t), top + 0.45 * h)
+    lm[16, :2] = (cx + 40 + swing * np.cos(8 * t), top + 0.45 * h)
+    return lm
+
+
+class _StubAttackClf:
+    seq_len, window_sec = 75, 5.0
+
+    def __init__(self, attack_prob: float):
+        self.attack_prob = attack_prob
+        self.calls = []
+
+    def predict(self, skel, xseq):
+        self.calls.append((skel.shape, xseq.shape))
+        is_attack = self.attack_prob >= 0.6
+        return {"action": "fight" if is_attack else "normal", "action_conf": self.attack_prob,
+                "action_probs": {"normal": 1 - self.attack_prob, "fight": self.attack_prob},
+                "attack_prob": self.attack_prob, "is_attack": is_attack}
+
+
+def _run_engine(clf, n_people: int, seconds: float = 7.0, fps: float = 10.0):
+    from app.core.intent.engine import IntentEngine
+
+    eng = IntentEngine("test", predictor=None, attack_clf=clf)
+    states = {}
+    for i in range(int(seconds * fps)):
+        t = i / fps
+        persons = [PersonObservation(k + 1, k + 1, _box(500.0 + 120 * k), landmarks=_pose_px(500.0 + 120 * k, t=t, swing=30))
+                   for k in range(n_people)]
+        states, _ = eng.process("cam0", t, 1280, 720, persons)
+    return eng, states
+
+
+def test_pair_model_marks_both_people_and_raises_score():
+    clf = _StubAttackClf(0.85)
+    _, states = _run_engine(clf, 2)
+    assert clf.calls and clf.calls[-1] == ((3, 75, 33, 2), (75, 9))
+    a, b = states[1], states[2]
+    assert a["action"] == b["action"] == "fight"
+    assert a["attack_partner"] == 2 and b["attack_partner"] == 1
+    assert any(t["rule"] == "model_pair_attack" for t in a["triggers"])
+    assert a["score"] >= 0.5 * 8.5 - 1e-6           # 0.5·規則 + 0.5·min(10·0.85, 9)
+    assert a["level"] in ("L3", "L4")
+
+
+def test_pair_model_normal_does_not_change_score():
+    clf = _StubAttackClf(0.2)
+    _, states = _run_engine(clf, 2)
+    assert clf.calls
+    assert states[1]["action"] == "normal"
+    assert states[1]["score"] == states[1]["rule_score"]          # 判為正常時不影響風險分數
+    assert not any(t["rule"] == "model_pair_attack" for t in states[1]["triggers"])
+
+
+def test_pair_model_needs_two_people():
+    clf = _StubAttackClf(0.9)
+    _, states = _run_engine(clf, 1)
+    assert not clf.calls and states[1]["action"] is None
+
+
+def test_real_attack_classifier_runs_if_available():
+    from app.core.intent.pair_classifier import PairAttackClassifier
+
+    clf = PairAttackClassifier.load()
+    if clf is None:
+        pytest.skip("沒有訓練好的雙人攻擊類型模型")
+    _, states = _run_engine(clf, 2)
+    assert states[1]["action"] in clf.classes and 0.0 <= states[1]["attack_prob"] <= 1.0

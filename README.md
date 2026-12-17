@@ -8,7 +8,7 @@
 | 跨鏡頭 Re-ID（OSNet，全域 person_id） | 同上 `resolve_person()` |
 | MediaPipe Pose 33 點骨架（轉畫面像素座標） | `backend/app/core/utils/pose_utils.py`、`core/intent/skeleton.py` |
 | 表 1：X1–X9 攻擊意圖指數 | `backend/app/core/intent/features.py`（X9 區域/時段設定：`app/config/spatial_context.json`） |
-| X1 武器偵測 | `backend/app/core/cv/weapons.py`（預設 COCO knife/scissors/bat，可換自訂權重 `WEAPON_MODEL_PATH`） |
+| X1 武器偵測 | `backend/app/core/cv/weapons.py`（自動使用微調的刀槍偵測器 `backend/weights/weapon_yolo26s.pt`；沒有時退回 COCO knife/scissors/bat；`WEAPON_MODEL_PATH` 可指定其他權重） |
 | 公式 (4) AHP 權重 + 一致性比率 | `backend/app/core/intent/ahp.py` |
 | 表 2：L0–L4 規則（含持續時間）與分數門檻 | `backend/app/core/intent/risk.py` |
 | ST-GCN（空間圖卷積 + 時間卷積 + 全域池化） | `backend/app/core/intent/nets.py` → `STGCN` |
@@ -116,6 +116,46 @@ python scripts/infer.py --sample data/processed/test/samples/<id>.npz
 - **沒有資料集時的流程測試**：`python scripts/make_synthetic_sessions.py --clean` 產生模擬骨架，再以 `--sessions data/synthetic/sessions --output data/processed_synthetic` 前處理並訓練。結果只代表程式能正確執行，不能當作模型成效。
 
 產生的 `STGCN/checkpoints/intent_model.pt` 會在下一次開始監測時自動載入（或呼叫 `POST /api/intent/model/reload`），攻擊類型會顯示在告警與人物面板上。
+
+### 刀槍偵測器（X1 武器準備 → L4）
+
+COCO 預訓練模型沒有「槍」類別，在 UCF-Crime 監視器影片上 L4 觸發率為 0%，因此另外微調刀槍偵測器：
+
+```powershell
+cd STGCN
+# 資料：OD-WeaponDetection（CC BY-SA 4.0）的 Pistol detection + Knife_detection → data/raw/weapons/od_src/
+git clone --depth 1 --filter=blob:none --sparse https://github.com/ari-dasci/OD-WeaponDetection.git data/raw/weapons/od_src
+git -C data/raw/weapons/od_src sparse-checkout set "Pistol detection" "Knife_detection"
+python scripts/prepare_weapon_dataset.py          # VOC → YOLO，加入 UCF 正常監視器畫面當負樣本
+python scripts/train_weapon_detector.py           # yolo26s，約 1.5 小時 → backend/weights/weapon_yolo26s.pt
+python scripts/eval_weapon_detector.py --model ../backend/weights/weapon_yolo26s.pt   # UCF 影片上的 L4 命中率／誤報率
+```
+
+| 偵測器（UCF-Crime，整張畫面 640） | 驗證集 mAP50 | L4 門檻 | 搶劫 | 槍擊 | 正常（誤報） | 打架（誤報） |
+|---|---|---|---|---|---|---|
+| COCO yolo26n | – | 任何門檻 | 0% | 0% | 0% | 0% |
+| weapon_yolo26s | 0.957 | 0.7 / 3 秒（計畫書原始） | 0.7% | 0% | 0% | 0% |
+| weapon_yolo26s | 0.957 | 0.5 / 0.5 秒 | 14.7% | 8.0% | 2.7% | 12.0% |
+| weapon_yolo26s | 0.957 | **0.3 / 1 秒（預設）** | 24.0% | 14.0% | 3.3% | 24.0% |
+
+L4 門檻可用環境變數調整：`L4_WEAPON_CONF`（預設 0.3）、`L4_WEAPON_SEC`（預設 1）；要回到計畫書原始值設 `0.7` 與 `3`。
+「武器 + 攻擊行為指數」的組合規則在相同誤報率下命中率較低，不採用（`python scripts/eval_l4_combined.py`）。
+人物裁切放大後再偵測、或 1280 解析度，誤報都明顯增加（見 `logs/eval_weapon_*_n30.log`），所以維持整張畫面 640。
+
+### 雙人攻擊類型模型（即時系統）
+
+```powershell
+cd STGCN
+# 5 個種子的雙人互動模型 + 手工特徵融合，存成即時系統要載入的融合設定
+python scripts/fusion_eval.py --data data/processed_clips_yolopose --models "checkpoints/pair_yolopose_s*.pt" `
+  --save-fusion checkpoints/attack_fusion_rwf2000.joblib
+```
+
+後端啟動監測任務時自動載入 `STGCN/checkpoints/attack_fusion_rwf2000.joblib`（及其列出的 `pair_yolopose_s*.pt`）：
+每台鏡頭每秒挑「互動最強的兩人」、用最近 5 秒骨架判斷正常／打架；判為攻擊時兩人都標上攻擊類型、機率與互動對象，
+並以 `min(10 × 攻擊機率, 9)` 作為模型分數經 `model_weight` 併入風險分數（模型單獨最多推到 L3，L4 仍需武器規則）。
+`ATTACK_FUSION_PATH` 可指定其他融合檔，`ATTACK_MODEL=off` 關閉；`POST /api/intent/model/reload` 可在不重啟後端下重新載入。
+RWF-2000 測試集 Macro-F1 0.803（即時模組逐筆推論與離線評估一致）。
 
 ### 主要 API
 

@@ -103,6 +103,7 @@ yarn-error.log*
 !backend/weights/yolo26n.pt
 !backend/weights/yolo26n-pose.pt
 !backend/weights/pose_landmarker_lite.task
+!backend/weights/weapon_yolo26s.pt
 # 根目錄與 app/ 下的重複權重副本（程式只讀 backend/weights/）
 backend/*.pt
 backend/*.task
@@ -130,6 +131,7 @@ backend/app/data/
 **/data/processed/
 **/data/processed_*/
 **/data/synthetic/
+**/data/weapons_yolo/
 STGCN/logs/
 # 舊規則 datasets/ 會連程式碼一起忽略；STGCN/datasets/ 是程式碼（skeleton_dataset.py）
 datasets/

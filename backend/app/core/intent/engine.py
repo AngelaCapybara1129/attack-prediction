@@ -3,6 +3,10 @@
 流程（研究計畫圖 2）：
   目標鎖定與骨架提取 → 行為特徵量化 (X1–X9) → 雙通道時序預測 (ST-GCN + LSTM, 可選)
   → AHP 風險聚合 + 表 2 規則 → L0–L4 → 告警
+
+雙人攻擊類型模型（pair_classifier.py，可選）：每台鏡頭每秒挑「互動最強的兩人」，以最近 5 秒骨架判斷
+正常／打架；判為攻擊時以 min(10·攻擊機率, PAIR_MODEL_SCORE_CAP) 作為模型風險分數，經 model_weight 併入 AHP 分數，
+兩人都標上攻擊類型。只有一人時不判斷（模型判斷的是兩人互動）。
 """
 import threading
 import time
@@ -17,15 +21,20 @@ from app.core.intent.constants import (
 )
 from app.core.intent.context import SpatialContext
 from app.core.intent.features import FeatureEngine, PersonObservation, WeaponObservation
+from app.core.intent.pair_classifier import PairAttackClassifier
 from app.core.intent.predictor import DEFAULT_SEQ_LEN, DEFAULT_WINDOW_SEC, IntentPredictor
 from app.core.intent.risk import RiskEngine, RiskResult
-from app.core.intent.skeleton import NUM_JOINTS, normalize_skeleton_sequence, resample_by_time
+from app.core.intent.skeleton import (
+    NUM_JOINTS, normalize_pair_sequence, normalize_skeleton_sequence, resample_by_time,
+)
 
 PREDICT_INTERVAL_SEC = 1.0
 MODEL_OUTPUT_TTL_SEC = 2.5
 BUFFER_SEC = 12.0
 LIVE_VISIBLE_SEC = 3.0
 ALERT_COOLDOWN_SEC = {"L1": 120.0, "L2": 60.0, "L3": 30.0, "L4": 15.0}
+PAIR_MODEL_SCORE_CAP = 9.0     # 模型單獨最多把分數推到 L3（0.5·9 = 4.5 < 5），L4 仍需武器等規則
+L_HIP, R_HIP = 23, 24
 
 
 def _xdict(x: Sequence[float]) -> Dict[str, float]:
@@ -40,9 +49,13 @@ class IntentEngine:
         context: Optional[SpatialContext] = None,
         alert_min_level: str = "L1",
         model_weight: float = 0.5,
+        attack_clf: Optional[PairAttackClassifier] = None,
     ):
         self.task_id = task_id
         self.predictor = predictor
+        self.attack_clf = attack_clf
+        self.pair_out: Dict[int, Dict[str, Any]] = {}
+        self.pair_last_ts: Dict[str, float] = {}
         self.context = context or SpatialContext.load()
         self.alert_min_level = alert_min_level
         self.seq_len = predictor.seq_len if predictor else DEFAULT_SEQ_LEN
@@ -88,14 +101,28 @@ class IntentEngine:
         alerts: List[Dict[str, Any]] = []
 
         for pid, fr in feats.items():
+            self._push_buffers(pid, ts, obs_by_pid[pid], fr.x)
+        self._maybe_predict_pair(camera_id, ts, list(feats))
+
+        for pid, fr in feats.items():
             obs = obs_by_pid[pid]
-            self._push_buffers(pid, ts, obs, fr.x)
             self._update_camera_path(pid, camera_id, ts)
             model_out = self._maybe_predict(pid, ts)
-            res = self.risk.evaluate(pid, ts, fr.x, model_out["risk"] if model_out else None)
+            pair = self._pair_for(pid, ts)
+            scores = [model_out["risk"]] if model_out else []
+            if pair and pair["is_attack"]:
+                scores.append(min(10.0 * pair["attack_prob"], PAIR_MODEL_SCORE_CAP))
+            res = self.risk.evaluate(pid, ts, fr.x, max(scores) if scores else None)
+            if pair and pair["is_attack"]:
+                res.triggers.append({
+                    "rule": "model_pair_attack", "level": res.score_level,
+                    "description": f"雙人互動模型判定{ACTION_NAMES.get(pair['action'], pair['action'])}"
+                                   f"（攻擊機率 {pair['attack_prob']:.2f}，對象 #{pair['partner_id']}）",
+                    "duration": 0.0,
+                })
             self._push_score(pid, ts, res)
 
-            state = self._build_state(pid, camera_id, ts, obs, fr, res, model_out)
+            state = self._build_state(pid, camera_id, ts, obs, fr, res, model_out, pair)
             states[pid] = state
             alert = self._maybe_alert(pid, ts, state, res, obs)
             if alert is not None:
@@ -182,8 +209,68 @@ class IntentEngine:
         self.model_out[pid] = out
         return out
 
+    # ------------------------------------------------------------------ 雙人攻擊類型
+    def _window_seq(self, pid: int, ts: float, window: float, seq_len: int):
+        sb = [item for item in self.skel_buf.get(pid, ()) if ts - item[0] <= window]
+        valid_items = [item for item in sb if item[1] is not None]
+        if len(valid_items) < 8 or valid_items[-1][0] - valid_items[0][0] < 0.6 * window:
+            return None
+        times = [t for t, _ in sb]
+        frames = np.stack([lm if lm is not None else np.zeros((NUM_JOINTS, 3), np.float32) for _, lm in sb])
+        valid = np.array([lm is not None for _, lm in sb])
+        seq, mask = resample_by_time(times, frames, valid, ts, window, seq_len)
+        if mask.mean() < 0.25:
+            return None
+        xb = [item for item in self.x_buf.get(pid, ()) if ts - item[0] <= window + 0.5]
+        xseq, _ = resample_by_time([t for t, _ in xb], np.stack([x for _, x in xb]), np.ones(len(xb), bool),
+                                   ts, window, seq_len, max_gap_sec=1e9)
+        return seq, mask > 0, xseq
+
+    @staticmethod
+    def _pair_score(a, b) -> float:
+        """兩人同時有骨架的幀數 ÷ (1 + 骨盆距離中位數 / 身高)，與訓練資料挑人的方式相同。"""
+        both = a[1] & b[1]
+        if both.sum() < 3:
+            return -1.0
+        ha, hb = (a[0][both][:, L_HIP, :2] + a[0][both][:, R_HIP, :2]) / 2, (b[0][both][:, L_HIP, :2] + b[0][both][:, R_HIP, :2]) / 2
+        height = max(1.0, float(np.median(np.ptp(a[0][both][:, :, 1], axis=1))))
+        return float(both.sum()) / (1.0 + float(np.median(np.linalg.norm(ha - hb, axis=1))) / height)
+
+    def _maybe_predict_pair(self, camera_id: str, ts: float, pids: List[int]) -> None:
+        if self.attack_clf is None or len(pids) < 2:
+            return
+        if ts - self.pair_last_ts.get(camera_id, -1e9) < PREDICT_INTERVAL_SEC:
+            return
+        self.pair_last_ts[camera_id] = ts
+        clf = self.attack_clf
+        seqs = {pid: s for pid in pids if (s := self._window_seq(pid, ts, clf.window_sec, clf.seq_len)) is not None}
+        best, pair = -1.0, None
+        ids = list(seqs)
+        for i in range(len(ids)):
+            for j in range(i + 1, len(ids)):
+                sc = self._pair_score(seqs[ids[i]], seqs[ids[j]])
+                if sc > best:
+                    best, pair = sc, (ids[i], ids[j])
+        if pair is None:
+            return
+        a, b = seqs[pair[0]], seqs[pair[1]]
+        skel = normalize_pair_sequence([a[0], b[0]], [a[1], b[1]])
+        xseq = np.maximum(a[2], b[2]).astype(np.float32)
+        try:
+            out = clf.predict(skel, xseq)
+        except Exception as e:
+            print(f"[ATTACK] predict 失敗 camera={camera_id} pair={pair}: {e}")
+            return
+        for me, other in (pair, pair[::-1]):
+            self.pair_out[me] = {**out, "partner_id": int(other), "ts": ts}
+
+    def _pair_for(self, pid: int, ts: float) -> Optional[Dict[str, Any]]:
+        out = self.pair_out.get(pid)
+        return out if out and ts - out["ts"] <= MODEL_OUTPUT_TTL_SEC else None
+
     def _build_state(self, pid: int, camera_id: str, ts: float, obs: PersonObservation, fr, res: RiskResult,
-                     model_out: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+                     model_out: Optional[Dict[str, Any]], pair: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        act = pair if pair else model_out
         top = sorted(
             ({"key": k, "name": INDEX_NAMES[k], "value": round(float(v), 3)} for k, v in zip(INDEX_KEYS, fr.x)),
             key=lambda d: d["value"], reverse=True,
@@ -208,9 +295,11 @@ class IntentEngine:
             "top_indices": [t for t in top if t["value"] >= 0.2][:3],
             "triggers": res.triggers,
             "aux": fr.aux,
-            "action": model_out.get("action") if model_out else None,
-            "action_name": ACTION_NAMES.get(model_out.get("action", ""), None) if model_out else None,
-            "action_conf": round(model_out["action_conf"], 3) if model_out else None,
+            "action": act.get("action") if act else None,
+            "action_name": ACTION_NAMES.get(act.get("action", ""), None) if act else None,
+            "action_conf": round(act["action_conf"], 3) if act else None,
+            "attack_prob": round(pair["attack_prob"], 3) if pair else None,
+            "attack_partner": pair["partner_id"] if pair else None,
             "predicted_next": _xdict(model_out["next_x"]) if model_out else None,
             "predicted_level": model_out.get("level") if model_out else None,
             "trail": fr.trail,
@@ -249,7 +338,7 @@ class IntentEngine:
             gone = [pid for pid, t in self.last_seen.items() if ts - t > 60.0]
             for pid in gone:
                 for store in (self.skel_buf, self.x_buf, self.model_out, self.last_pred_ts, self.latest,
-                              self.last_seen, self.score_hist):
+                              self.last_seen, self.score_hist, self.pair_out):
                     store.pop(pid, None)
         self.risk.forget(600.0, ts)
 
@@ -271,7 +360,8 @@ class IntentEngine:
             "started_at": self.started_at,
             "frames_processed": self.frames_processed,
             "alerts_emitted": self.alerts_emitted,
-            "model_loaded": self.predictor is not None,
+            "model_loaded": self.predictor is not None or self.attack_clf is not None,
+            "attack_model_loaded": self.attack_clf is not None,
             "persons": persons,
         }
 

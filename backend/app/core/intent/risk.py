@@ -2,13 +2,14 @@
 
 最終等級 = max(分數等級, 規則觸發等級)，並加上降級遲滯避免畫面閃爍。
 表 2 觸發條件：
-  L4  X1 ≥ 0.7 持續 ≥ 3 s
+  L4  X1 ≥ 0.7 持續 ≥ 3 s（計畫書原始值；預設改用實測後的 0.3 / 1 s，見 L4_WEAPON_CONF）
   L3  X2 與 X6 同時 > 0.6，或 X5 + X8（尾隨 + 歷史風險）
   L2  X3 或 X5 連續 > 5 s，或 X7 > 0.8
   L1  X4 或 X9 單獨觸發 > 10 s
   L0  無異常或僅 X9 短暫觸發
 """
 import math
+import os
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -33,8 +34,18 @@ class Rule:
     condition: Callable[[np.ndarray], bool]
 
 
+# L4 武器門檻。表 2 原始值為 X1 ≥ 0.7 持續 ≥ 3 秒，但在 UCF-Crime 監視器影片實測（STGCN/scripts/eval_weapon_detector.py，
+# 刀槍偵測器 weapon_yolo26s、整張畫面 640）幾乎無法觸發：搶劫 0.7%、槍擊 0%。
+# 25 種門檻組合中，正常影片誤報 ≤ 3.5% 時命中率最高的是 0.3 / 1 秒：
+#   搶劫 24.0%、槍擊 14.0%，正常影片誤報 3.3%（打架影片 24.0%）。（0.5 / 0.5 秒：11.3% 命中、2.7% 誤報）
+# 「武器 + 攻擊行為指數」組合規則在相同誤報下命中率較低，不採用（scripts/eval_l4_combined.py）。
+# 要回到計畫書原始值：設定環境變數 L4_WEAPON_CONF=0.7、L4_WEAPON_SEC=3
+L4_WEAPON_CONF = float(os.getenv("L4_WEAPON_CONF", "0.3"))
+L4_WEAPON_SEC = float(os.getenv("L4_WEAPON_SEC", "1.0"))
+
 RULES: List[Rule] = [
-    Rule("L4_weapon", "L4", 3.0, "X₁ 武器準備 ≥ 0.7 持續 ≥ 3 秒", lambda x: x[0] >= 0.7),
+    Rule("L4_weapon", "L4", L4_WEAPON_SEC, f"X₁ 武器準備 ≥ {L4_WEAPON_CONF:g} 持續 ≥ {L4_WEAPON_SEC:g} 秒",
+         lambda x: x[0] >= L4_WEAPON_CONF),
     Rule("L3_punch_intrusion", "L3", 0.3, "X₂ 拳擊姿態與 X₆ 距離侵略同時 > 0.6", lambda x: x[1] > 0.6 and x[5] > 0.6),
     Rule("L3_follow_history", "L3", 1.0, "X₅ 尾隨與 X₈ 歷史風險同時 > 0.6", lambda x: x[4] > 0.6 and x[7] > 0.6),
     Rule("L2_chase", "L2", 5.0, "X₃ 追逐衝刺連續 > 5 秒", lambda x: x[2] > 0.5),
